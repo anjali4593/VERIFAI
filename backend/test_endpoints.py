@@ -1,7 +1,21 @@
-import asyncio, os, io
+import asyncio
+import io
+import os
+import sys
+from pathlib import Path
 from PIL import Image
 from fastapi import UploadFile, HTTPException
-import main
+from starlette.datastructures import Headers
+
+# Ensure backend directory is in sys.path so 'import main' resolves cleanly in all IDEs
+CURRENT_DIR = Path(__file__).resolve().parent
+if str(CURRENT_DIR) not in sys.path:
+    sys.path.insert(0, str(CURRENT_DIR))
+
+try:
+    import main
+except ImportError:
+    from backend import main
 
 async def test_all_endpoints():
     print("--- 1. Testing GET /health ---")
@@ -14,7 +28,7 @@ async def test_all_endpoints():
     buf = io.BytesIO()
     img.save(buf, "JPEG")
     buf.seek(0)
-    upload = UploadFile(file=buf, filename="normal.jpg", headers={"content-type": "image/jpeg"})
+    upload = UploadFile(file=buf, filename="normal.jpg", headers=Headers({"content-type": "image/jpeg"}))
     res = await main.run_predict(upload)
     print("Normal image result:", res)
     assert "label" in res and "confidence" in res
@@ -24,7 +38,7 @@ async def test_all_endpoints():
     buf = io.BytesIO()
     img.save(buf, "PNG")
     buf.seek(0)
-    upload = UploadFile(file=buf, filename="edited.png", headers={"content-type": "image/png"})
+    upload = UploadFile(file=buf, filename="edited.png", headers=Headers({"content-type": "image/png"}))
     res = await main.run_predict(upload)
     print("Edited PNG result:", res)
     assert "label" in res and "confidence" in res
@@ -34,14 +48,14 @@ async def test_all_endpoints():
     buf = io.BytesIO()
     img.save(buf, "JPEG")
     buf.seek(0)
-    upload = UploadFile(file=buf, filename="tiny.jpg", headers={"content-type": "image/jpeg"})
+    upload = UploadFile(file=buf, filename="tiny.jpg", headers=Headers({"content-type": "image/jpeg"}))
     res = await main.run_predict(upload)
     print("Tiny image result:", res)
     assert "label" in res
 
     print("\n--- 5. Testing POST /predict with corrupted file ---")
     buf = io.BytesIO(b"CORRUPTED_NON_IMAGE_DATA_123456789")
-    upload = UploadFile(file=buf, filename="corrupt.jpg", headers={"content-type": "image/jpeg"})
+    upload = UploadFile(file=buf, filename="corrupt.jpg", headers=Headers({"content-type": "image/jpeg"}))
     try:
         await main.run_predict(upload)
         print("FAILED: Did not raise exception on corrupt image")
@@ -50,7 +64,7 @@ async def test_all_endpoints():
 
     print("\n--- 6. Testing POST /predict with PDF renamed to .jpg ---")
     buf = io.BytesIO(b"%PDF-1.4\n%...\nFake PDF header and content\n%%EOF")
-    upload = UploadFile(file=buf, filename="fake.jpg", headers={"content-type": "image/jpeg"})
+    upload = UploadFile(file=buf, filename="fake.jpg", headers=Headers({"content-type": "image/jpeg"}))
     try:
         await main.run_predict(upload)
         print("FAILED: Did not raise exception on PDF renamed to JPG")
@@ -59,7 +73,7 @@ async def test_all_endpoints():
 
     print("\n--- 7. Testing POST /predict with large image (>10MB) ---")
     buf = io.BytesIO(b"0" * (11 * 1024 * 1024))
-    upload = UploadFile(file=buf, filename="big.jpg", headers={"content-type": "image/jpeg"})
+    upload = UploadFile(file=buf, filename="big.jpg", headers=Headers({"content-type": "image/jpeg"}))
     try:
         await main.run_predict(upload)
         print("FAILED: Did not raise exception on big image")
@@ -68,7 +82,7 @@ async def test_all_endpoints():
 
     print("\n--- 8. Testing POST /predict with invalid content-type ---")
     buf = io.BytesIO(b"Hello world")
-    upload = UploadFile(file=buf, filename="document.pdf", headers={"content-type": "application/pdf"})
+    upload = UploadFile(file=buf, filename="document.pdf", headers=Headers({"content-type": "application/pdf"}))
     try:
         await main.run_predict(upload)
         print("FAILED: Did not raise exception on bad mime type")

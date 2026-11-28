@@ -86,7 +86,8 @@ def predict(image_path: str, debug: bool = True) -> dict:
     """
     img = Image.open(image_path).convert("RGB")
     ela = ela_image(img)
-    x = TF(ela).unsqueeze(0).to(DEV)
+    tensor: torch.Tensor = TF(ela)  # type: ignore[assignment]
+    x = torch.unsqueeze(tensor, 0).to(DEV)
     
     with torch.no_grad():
         logits = MODEL(x)

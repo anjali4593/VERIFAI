@@ -19,9 +19,9 @@ try:
     from model.predict import predict
 except ImportError:
     try:
-        from predict import predict
-    except ImportError:
         from backend.model.predict import predict
+    except ImportError:
+        from predict import predict  # type: ignore[import-not-found]
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] %(message)s")
 logger = logging.getLogger("VERIFAI_API")

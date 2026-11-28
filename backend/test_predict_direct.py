@@ -7,7 +7,13 @@ MODEL_DIR = os.path.join(CURRENT_DIR, "model")
 if MODEL_DIR not in sys.path:
     sys.path.insert(0, MODEL_DIR)
 
-from predict import predict
+try:
+    from model.predict import predict
+except ImportError:
+    try:
+        from backend.model.predict import predict
+    except ImportError:
+        from predict import predict  # type: ignore[import-not-found]
 
 # Create a test authentic image
 test_img_path = os.path.join(CURRENT_DIR, "test_image.jpg")
