@@ -82,6 +82,7 @@ export default function AnalyzePage() {
 
     // Generate preview
     const objectUrl = URL.createObjectURL(selectedFile);
+    setSelectedSampleId(null);
     setFile(selectedFile);
     setPreviewUrl(objectUrl);
 
@@ -154,38 +155,105 @@ export default function AnalyzePage() {
     return (bytes / 1024).toFixed(1) + ' KB';
   };
 
-  const handleAnalyze = () => {
+  const handleAnalyze = async () => {
     if (!file || !previewUrl) return;
 
     setIsAnalyzing(true);
 
-    const imagePayload = {
+    const basePayload = {
       name: file.name,
       size: formatFileSize(file.size),
       dimensions: dimensions ? `${dimensions.width} × ${dimensions.height} px` : '1920 × 1080 px',
       type: file.type || 'image/jpeg',
       lastModified: file.lastModified ? new Date(file.lastModified).toISOString() : new Date().toISOString(),
       previewUrl: previewUrl,
-      verdict: file.verdict || 'manipulated',
+      verdict: file.verdict || 'authentic',
+      isLive: false,
     };
+
+    // If an actual user image file was uploaded, attempt to connect to FastAPI /predict
+    if (file instanceof File) {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 12000); // 12s timeout for CPU deep learning inference
+
+        let res = null;
+        try {
+          res = await fetch('/predict?debug=true', { method: 'POST', body: formData, signal: controller.signal });
+        } catch {
+          res = null;
+        }
+
+        if (!res || !res.ok) {
+          try {
+            res = await fetch('http://127.0.0.1:8000/predict?debug=true', { method: 'POST', body: formData, signal: controller.signal });
+          } catch {
+            res = null;
+          }
+        }
+
+        clearTimeout(timeoutId);
+
+        if (res && res.ok) {
+          const data = await res.json();
+          basePayload.isLive = true;
+          basePayload.source = 'live';
+          basePayload.prediction = data;
+
+          // Accurately map prediction labels (handles both data.label and data.verdict)
+          const rawLabel = (data.label || data.verdict || '').toLowerCase();
+          const isForged = rawLabel.includes('forg') || rawLabel.includes('manip') || rawLabel.includes('tamp');
+
+          basePayload.verdict = isForged ? 'manipulated' : 'authentic';
+          basePayload.label = isForged ? 'forged' : 'authentic';
+
+          if (data.probabilities) {
+            basePayload.probabilities = data.probabilities;
+          } else if (data.confidence !== undefined) {
+            const conf = data.confidence <= 1 ? data.confidence * 100 : data.confidence;
+            basePayload.probabilities = {
+              forged: isForged ? conf : parseFloat((100 - conf).toFixed(1)),
+              authentic: isForged ? parseFloat((100 - conf).toFixed(1)) : conf
+            };
+          }
+
+          if (data.confidence !== undefined) {
+            basePayload.confidence = data.confidence <= 1 ? Math.round(data.confidence * 1000) / 10 : data.confidence;
+          }
+          if (data.image_score !== undefined) {
+            basePayload.image_score = data.image_score;
+          }
+        }
+      } catch {
+        // Fallback to client simulation if FastAPI backend is not running
+      }
+    } else if (file.verdict) {
+      // Mock sample specimen
+      basePayload.verdict = file.verdict;
+    }
 
     // Store in sessionStorage as fallback
     try {
       sessionStorage.setItem('verifai_specimen', JSON.stringify({
-        name: imagePayload.name,
-        size: imagePayload.size,
-        dimensions: imagePayload.dimensions,
-        type: imagePayload.type,
+        name: basePayload.name,
+        size: basePayload.size,
+        dimensions: basePayload.dimensions,
+        type: basePayload.type,
+        isLive: basePayload.isLive,
+        verdict: basePayload.verdict,
+        probabilities: basePayload.probabilities,
       }));
     } catch {
       // Ignore storage errors if quota is exceeded
     }
 
-    // Simulate 2-second forensic processing pipeline
+    // Simulated/smooth transition timing
     setTimeout(() => {
       setIsAnalyzing(false);
-      navigate('/results', { state: { specimen: imagePayload } });
-    }, 2000);
+      navigate('/results', { state: { specimen: basePayload } });
+    }, 1500);
   };
 
   return (
@@ -484,6 +552,12 @@ export default function AnalyzePage() {
               <p className="text-[11px] text-[#58615A] pt-2 border-t border-[#E5E7E3]">
                 Zero-Retention: Specimen data is processed in local volatile memory and is never permanently archived.
               </p>
+              <div className="pt-2 border-t border-amber-200/60 text-[11px] font-mono text-amber-900 bg-amber-50/70 p-2.5 rounded-lg">
+                <strong className="font-semibold block mb-0.5">⚠ Domain-Shift & Compression Advisory</strong>
+                <span>
+                  ELA + EfficientNet-B0 is trained and calibrated on the <strong>CASIA v2 benchmark</strong> (uncompressed & standard camera JPEGs with localized splicing). Uploading screenshots, digital vector art, non-camera flat PNGs, or photos heavily re-compressed by messaging apps (e.g., WhatsApp, Instagram, Telegram) introduces global compression noise that can lead to domain-shift misclassifications.
+                </span>
+              </div>
             </div>
           </div>
         </div>

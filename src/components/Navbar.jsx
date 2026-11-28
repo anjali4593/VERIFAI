@@ -41,36 +41,56 @@ export default function Navbar() {
         </Link>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-[#58615A]">
+        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#58615A]">
           <Link 
             to="/" 
-            className="hover:text-[#202622] transition-colors py-1"
+            className={`transition-colors py-1 ${
+              location.pathname === '/' 
+                ? 'text-[#202622] font-semibold border-b-2 border-[#47765B]' 
+                : 'hover:text-[#202622]'
+            }`}
           >
             Home
           </Link>
           <Link 
             to="/analyze" 
-            className="hover:text-[#202622] transition-colors py-1 flex items-center gap-1"
+            className={`transition-colors py-1 flex items-center gap-1.5 ${
+              location.pathname === '/analyze' 
+                ? 'text-[#202622] font-semibold border-b-2 border-[#47765B]' 
+                : 'hover:text-[#202622]'
+            }`}
           >
             Analyze
             <span className="w-1.5 h-1.5 rounded-full bg-[#47765B]"></span>
           </Link>
           <Link 
             to="/batch" 
-            className="hover:text-[#202622] transition-colors py-1 flex items-center gap-1.5"
+            className={`transition-colors py-1 flex items-center gap-1.5 ${
+              location.pathname === '/batch' 
+                ? 'text-[#202622] font-semibold border-b-2 border-[#47765B]' 
+                : 'hover:text-[#202622]'
+            }`}
           >
             <Layers className="w-3.5 h-3.5 text-[#47765B]" />
             Batch
           </Link>
           <Link 
             to="/technology" 
-            className="hover:text-[#202622] transition-colors py-1"
+            className={`transition-colors py-1 ${
+              location.pathname === '/technology' 
+                ? 'text-[#202622] font-semibold border-b-2 border-[#47765B]' 
+                : 'hover:text-[#202622]'
+            }`}
           >
             Technology
           </Link>
           <Link 
             to="/about" 
-            className="hover:text-[#202622] transition-colors py-1"
+            className={`transition-colors py-1 ${
+              location.pathname === '/about' 
+                ? 'text-[#202622] font-semibold border-b-2 border-[#47765B]' 
+                : 'hover:text-[#202622]'
+            }`}
           >
             About
           </Link>
