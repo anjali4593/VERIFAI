@@ -4,9 +4,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile  # type: ignore
+from fastapi.middleware.cors import CORSMiddleware  # type: ignore
+from fastapi.responses import JSONResponse  # type: ignore
 
 # Ensure root and backend directory are in sys.path so modules resolve cleanly
 CURRENT_DIR = Path(__file__).resolve().parent
@@ -78,7 +78,7 @@ async def run_predict(
         return result
     except Exception as e:
         logger.error(f"Inference error on {file.filename}: {e}")
-        raise HTTPException(400, f"Could not process image: {str(e)}")
+        raise HTTPException(400, f"Could not process image: {e!s}")
     finally:
         if os.path.exists(path):
             try:

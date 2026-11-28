@@ -1,6 +1,5 @@
 import io
 import json
-import os
 import sys
 import threading
 import time
@@ -8,8 +7,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-import uvicorn
-from PIL import Image
+import uvicorn  # type: ignore
+from PIL import Image  # type: ignore
 
 CURRENT_DIR = Path(__file__).resolve().parent
 ROOT_DIR = CURRENT_DIR.parent
@@ -18,9 +17,9 @@ for p in (str(ROOT_DIR), str(CURRENT_DIR)):
         sys.path.insert(0, p)
 
 try:
-    from backend.main import app
+    from backend.main import app  # type: ignore
 except ImportError:
-    from main import app  # type: ignore[import-not-found]
+    from main import app  # type: ignore
 
 # Start uvicorn in a separate thread
 server_thread = None
@@ -39,11 +38,11 @@ time.sleep(3)
 def send_multipart(url, filename, content_bytes, content_type):
     boundary = "----WebKitFormBoundary7MA4YWxkTrZu0gW"
     body = bytearray()
-    body.extend(f"--{boundary}\r\n".encode("utf-8"))
-    body.extend(f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8"))
-    body.extend(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+    body.extend(f"--{boundary}\r\n".encode())
+    body.extend(f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode())
+    body.extend(f"Content-Type: {content_type}\r\n\r\n".encode())
     body.extend(content_bytes)
-    body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    body.extend(f"\r\n--{boundary}--\r\n".encode())
 
     req = urllib.request.Request(url, data=bytes(body))
     req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")

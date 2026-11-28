@@ -2,8 +2,8 @@ import io
 import sys
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-from PIL import Image
+from fastapi.testclient import TestClient  # type: ignore
+from PIL import Image  # type: ignore
 
 CURRENT_DIR = Path(__file__).resolve().parent
 ROOT_DIR = CURRENT_DIR.parent
@@ -12,9 +12,9 @@ for p in (str(ROOT_DIR), str(CURRENT_DIR)):
         sys.path.insert(0, p)
 
 try:
-    from backend.main import app
+    from backend.main import app  # type: ignore
 except ImportError:
-    from main import app  # type: ignore[import-not-found]
+    from main import app  # type: ignore
 
 client = TestClient(app)
 
