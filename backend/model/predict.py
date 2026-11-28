@@ -2,13 +2,12 @@ import io
 import logging
 import os
 import sys
-from typing import Any, Dict
 
-import numpy as np
-import timm
-import torch
-import torchvision.transforms as T
-from PIL import Image, ImageChops
+import numpy as np  # type: ignore
+import timm  # type: ignore
+import torch  # type: ignore
+import torchvision.transforms as T  # type: ignore
+from PIL import Image, ImageChops  # type: ignore
 
 # Configure module logger
 logger = logging.getLogger("VERIFAI_Predict")
