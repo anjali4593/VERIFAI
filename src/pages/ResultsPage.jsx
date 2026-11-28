@@ -452,12 +452,11 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
                 </span>
                 <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#202622]">
                   {isManipulated ? "Likely Forged" : "Likely Authentic"}
-                  {isManipulated ? "Likely Forged" : "Likely Authentic"}
                 </h2>
                 <p className="text-xs sm:text-sm text-[#58615A] mt-1">
                   {isManipulated
-                    ? `Likely forged (${specimen?.confidence ? Math.round(specimen.confidence * 100) : 92}% confidence). Inconsistencies detected across discrete compression levels and pixel boundary lattices.`
-                    : `Likely authentic (${specimen?.confidence ? Math.round(specimen.confidence * 100) : 98}% confidence). Compression structures and pixel grids are consistent with camera sensor baselines.`}
+                    ? `Likely forged (${Math.round(activeConfidenceScore)}% confidence). Inconsistencies detected across discrete compression levels and pixel boundary lattices.`
+                    : `Likely authentic (${Math.round(activeConfidenceScore)}% confidence). Compression structures and pixel grids are consistent with camera sensor baselines.`}
                 </p>
                 <div className="mt-2 text-[11px] font-mono text-[#58615A] bg-[#F7F7F2] px-2.5 py-1 rounded inline-block border border-[#E5E7E3]">
                   CASIA v2 Evaluation: 91.6% accuracy, 89.9% F1-score. (Confidence score is probabilistic; not definitive proof)
