@@ -16,9 +16,9 @@ for p in (str(ROOT_DIR), str(CURRENT_DIR)):
         sys.path.insert(0, p)
 
 try:
-    from backend.model.predict import predict
+    from backend.model.predict import predict  # type: ignore
 except ImportError:
-    from model.predict import predict  # type: ignore[import-not-found]
+    from model.predict import predict  # type: ignore
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] %(message)s")
 logger = logging.getLogger("VERIFAI_API")

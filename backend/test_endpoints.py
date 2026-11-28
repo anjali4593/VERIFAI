@@ -3,9 +3,9 @@ import io
 import sys
 from pathlib import Path
 
-from fastapi import HTTPException, UploadFile
-from PIL import Image
-from starlette.datastructures import Headers
+from fastapi import HTTPException, UploadFile  # type: ignore
+from PIL import Image  # type: ignore
+from starlette.datastructures import Headers  # type: ignore
 
 # Ensure backend and root directories are in sys.path
 CURRENT_DIR = Path(__file__).resolve().parent
@@ -15,9 +15,10 @@ for p in (str(ROOT_DIR), str(CURRENT_DIR)):
         sys.path.insert(0, p)
 
 try:
-    from backend import main
+    from backend import main  # type: ignore
 except ImportError:
-    import main  # type: ignore[import-not-found]
+    import main  # type: ignore
+
 
 async def test_all_endpoints():
     print("--- 1. Testing GET /health ---")
