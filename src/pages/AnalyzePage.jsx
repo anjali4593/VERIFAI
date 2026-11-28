@@ -82,6 +82,7 @@ export default function AnalyzePage() {
 
     // Generate preview
     const objectUrl = URL.createObjectURL(selectedFile);
+    setSelectedSampleId(null);
     setFile(selectedFile);
     setPreviewUrl(objectUrl);
 
@@ -158,56 +159,101 @@ export default function AnalyzePage() {
     if (!file || !previewUrl) return;
 
     setIsAnalyzing(true);
-    setErrorMessage('');
 
-    const imagePayload = {
+    const basePayload = {
       name: file.name,
       size: formatFileSize(file.size),
       dimensions: dimensions ? `${dimensions.width} × ${dimensions.height} px` : '1920 × 1080 px',
       type: file.type || 'image/jpeg',
       lastModified: file.lastModified ? new Date(file.lastModified).toISOString() : new Date().toISOString(),
       previewUrl: previewUrl,
-      verdict: file.verdict || 'manipulated',
-      isRealApi: false,
+      verdict: file.verdict || 'authentic',
+      isLive: false,
     };
 
-    // Attempt live inference via backend API
-    try {
-      if (file instanceof File || file instanceof Blob) {
+    // If an actual user image file was uploaded, attempt to connect to FastAPI /predict
+    if (file instanceof File) {
+      try {
         const formData = new FormData();
         formData.append('file', file);
-        const res = await fetch('http://127.0.0.1:8000/predict', {
-          method: 'POST',
-          body: formData,
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || errData.detail || 'Could not process image on server');
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 12000); // 12s timeout for CPU deep learning inference
+
+        let res = null;
+        try {
+          res = await fetch('/predict?debug=true', { method: 'POST', body: formData, signal: controller.signal });
+        } catch {
+          res = null;
         }
-        const data = await res.json();
-        imagePayload.label = data.label; // "forged" or "authentic"
-        imagePayload.confidence = data.confidence;
-        imagePayload.verdict = data.label === 'forged' ? 'manipulated' : 'authentic';
-        imagePayload.isRealApi = true;
+
+        if (!res || !res.ok) {
+          try {
+            res = await fetch('http://127.0.0.1:8000/predict?debug=true', { method: 'POST', body: formData, signal: controller.signal });
+          } catch {
+            res = null;
+          }
+        }
+
+        clearTimeout(timeoutId);
+
+        if (res && res.ok) {
+          const data = await res.json();
+          basePayload.isLive = true;
+          basePayload.source = 'live';
+          basePayload.prediction = data;
+
+          // Accurately map prediction labels (handles both data.label and data.verdict)
+          const rawLabel = (data.label || data.verdict || '').toLowerCase();
+          const isForged = rawLabel.includes('forg') || rawLabel.includes('manip') || rawLabel.includes('tamp');
+
+          basePayload.verdict = isForged ? 'manipulated' : 'authentic';
+          basePayload.label = isForged ? 'forged' : 'authentic';
+
+          if (data.probabilities) {
+            basePayload.probabilities = data.probabilities;
+          } else if (data.confidence !== undefined) {
+            const conf = data.confidence <= 1 ? data.confidence * 100 : data.confidence;
+            basePayload.probabilities = {
+              forged: isForged ? conf : parseFloat((100 - conf).toFixed(1)),
+              authentic: isForged ? parseFloat((100 - conf).toFixed(1)) : conf
+            };
+          }
+
+          if (data.confidence !== undefined) {
+            basePayload.confidence = data.confidence <= 1 ? Math.round(data.confidence * 1000) / 10 : data.confidence;
+          }
+          if (data.image_score !== undefined) {
+            basePayload.image_score = data.image_score;
+          }
+        }
+      } catch {
+        // Fallback to client simulation if FastAPI backend is not running
       }
-    } catch (err) {
-      console.warn('Backend inference unavailable or failed:', err);
+    } else if (file.verdict) {
+      // Mock sample specimen
+      basePayload.verdict = file.verdict;
     }
 
     // Store in sessionStorage as fallback
     try {
       sessionStorage.setItem('verifai_specimen', JSON.stringify({
-        name: imagePayload.name,
-        size: imagePayload.size,
-        dimensions: imagePayload.dimensions,
-        type: imagePayload.type,
+        name: basePayload.name,
+        size: basePayload.size,
+        dimensions: basePayload.dimensions,
+        type: basePayload.type,
+        isLive: basePayload.isLive,
+        verdict: basePayload.verdict,
+        probabilities: basePayload.probabilities,
       }));
     } catch {
       // Ignore storage errors if quota is exceeded
     }
 
-    setIsAnalyzing(false);
-    navigate('/results', { state: { specimen: imagePayload } });
+    // Simulated/smooth transition timing
+    setTimeout(() => {
+      setIsAnalyzing(false);
+      navigate('/results', { state: { specimen: basePayload } });
+    }, 1500);
   };
 
   return (
@@ -455,11 +501,11 @@ export default function AnalyzePage() {
               <div className="p-4 rounded-xl bg-[#F7F7F2] border border-[#E5E7E3] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-[#47765B]">STAGE 01</span>
-                  <span className="text-[10px] font-mono text-[#58615A]">HASH VERIFICATION</span>
+                  <span className="text-[10px] font-mono text-[#58615A]">ACQUISITION & HASH</span>
                 </div>
                 <h4 className="text-sm font-bold text-[#202622]">Image Acquisition</h4>
                 <p className="text-xs text-[#58615A] leading-relaxed">
-                  Extracts binary bitstream, computes SHA-256 fingerprint, and preserves EXIF/XMP metadata structure.
+                  Extracts binary bitstream, computes SHA-256 fingerprint, then feeds the image into the ELA preprocessor (quality factor Q=90, scale ×15).
                 </p>
               </div>
 
@@ -467,11 +513,11 @@ export default function AnalyzePage() {
               <div className="p-4 rounded-xl bg-[#F7F7F2] border border-[#E5E7E3] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-[#47765B]">STAGE 02</span>
-                  <span className="text-[10px] font-mono text-[#58615A]">SPECTRAL NORM</span>
+                  <span className="text-[10px] font-mono text-[#58615A]">ELA TRANSFORM</span>
                 </div>
-                <h4 className="text-sm font-bold text-[#202622]">Image Preprocessing</h4>
+                <h4 className="text-sm font-bold text-[#202622]">ELA Preprocessing</h4>
                 <p className="text-xs text-[#58615A] leading-relaxed">
-                  Calculates Discrete Cosine Transform (DCT) coefficients, color-channel matrices, and noise-floor baseline.
+                  Error Level Analysis amplifies compression-level discontinuities across 8×8 DCT blocks. The ELA residual map is resized to 224×224 and ImageNet-normalized for EfficientNet-B0 input.
                 </p>
               </div>
 
@@ -479,11 +525,11 @@ export default function AnalyzePage() {
               <div className="p-4 rounded-xl bg-[#F7F7F2] border border-[#E5E7E3] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-[#47765B]">STAGE 03</span>
-                  <span className="text-[10px] font-mono text-[#58615A]">ERROR MAPPING</span>
+                  <span className="text-[10px] font-mono text-[#58615A]">NEURAL INFERENCE</span>
                 </div>
-                <h4 className="text-sm font-bold text-[#202622]">Forensic Examination</h4>
+                <h4 className="text-sm font-bold text-[#202622]">EfficientNet-B0 Classification</h4>
                 <p className="text-xs text-[#58615A] leading-relaxed">
-                  Executes Error Level Analysis (ELA), CFA demosaicing check, and pixel disparity mapping to isolate spliced regions.
+                  EfficientNet-B0 (trained on CASIA v2 — 91.6% accuracy, 89.9% F1) produces a softmax confidence score. Output ≥ 0.5 → <strong className="text-[#202622]">Likely Forged</strong>; below → <strong className="text-[#202622]">Likely Authentic</strong>.
                 </p>
               </div>
             </div>
@@ -506,6 +552,12 @@ export default function AnalyzePage() {
               <p className="text-[11px] text-[#58615A] pt-2 border-t border-[#E5E7E3]">
                 Zero-Retention: Specimen data is processed in local volatile memory and is never permanently archived.
               </p>
+              <div className="pt-2 border-t border-amber-200/60 text-[11px] font-mono text-amber-900 bg-amber-50/70 p-2.5 rounded-lg">
+                <strong className="font-semibold block mb-0.5">⚠ Domain-Shift & Compression Advisory</strong>
+                <span>
+                  ELA + EfficientNet-B0 is trained and calibrated on the <strong>CASIA v2 benchmark</strong> (uncompressed & standard camera JPEGs with localized splicing). Uploading screenshots, digital vector art, non-camera flat PNGs, or photos heavily re-compressed by messaging apps (e.g., WhatsApp, Instagram, Telegram) introduces global compression noise that can lead to domain-shift misclassifications.
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -519,9 +571,14 @@ export default function AnalyzePage() {
                 <span>Ready for forensic execution: {file.name}</span>
               </span>
             ) : (
-              <span className="text-xs font-mono text-[#58615A]">
-                Please upload an image specimen before initiating examination.
-              </span>
+              <div>
+                <span className="text-xs font-mono text-[#58615A] block">
+                  Please upload an image specimen before initiating examination.
+                </span>
+                <Link to="/batch" className="text-xs font-mono text-[#47765B] hover:underline mt-1 inline-flex items-center gap-1">
+                  <Layers className="w-3 h-3" /> Need to analyse multiple images? Use Batch Mode →
+                </Link>
+              </div>
             )}
           </div>
 

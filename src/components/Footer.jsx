@@ -61,6 +61,12 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
+                <Link to="/batch" className="hover:text-[#202622] transition-colors flex items-center gap-1">
+                  <span>Batch Intake Mode</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 opacity-70" />
+                </Link>
+              </li>
+              <li>
                 <Link 
                   to="/technology"
                   className="hover:text-[#202622] transition-colors"

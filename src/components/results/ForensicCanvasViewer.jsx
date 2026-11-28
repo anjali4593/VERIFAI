@@ -16,7 +16,6 @@ export default function ForensicCanvasViewer({ imageSrc, imageName, dimensions, 
     if (!imageSrc) return;
 
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.src = imageSrc;
 
     img.onload = () => {
@@ -37,48 +36,52 @@ export default function ForensicCanvasViewer({ imageSrc, imageName, dimensions, 
         const ctx = foreCanvas.getContext('2d');
         ctx.drawImage(img, 0, 0);
 
-        const imgData = ctx.getImageData(0, 0, foreCanvas.width, foreCanvas.height);
-        const data = imgData.data;
+        try {
+          const imgData = ctx.getImageData(0, 0, foreCanvas.width, foreCanvas.height);
+          const data = imgData.data;
 
-        if (activeFilter === 'ela') {
-          // Error Level Analysis amplification simulation:
-          // Computes local high-frequency difference and amplifies block residuals
-          for (let i = 0; i < data.length; i += 4) {
-            const r = data[i];
-            const g = data[i + 1];
-            const b = data[i + 2];
-            const avg = (r + g + b) / 3;
+          if (activeFilter === 'ela') {
+            // Error Level Analysis amplification simulation:
+            // Computes local high-frequency difference and amplifies block residuals
+            for (let i = 0; i < data.length; i += 4) {
+              const r = data[i];
+              const g = data[i + 1];
+              const b = data[i + 2];
+              const avg = (r + g + b) / 3;
 
-            // Calculate gradient difference
-            const diff = Math.abs(r - avg) * 3.5 + Math.abs(g - avg) * 3.5;
-            // Contrast amplification in dark forensic palette
-            data[i] = Math.min(255, diff * 1.8);
-            data[i + 1] = Math.min(255, diff * 2.2);
-            data[i + 2] = Math.min(255, diff * 1.6);
+              // Calculate gradient difference
+              const diff = Math.abs(r - avg) * 3.5 + Math.abs(g - avg) * 3.5;
+              // Contrast amplification in dark forensic palette
+              data[i] = Math.min(255, diff * 1.8);
+              data[i + 1] = Math.min(255, diff * 2.2);
+              data[i + 2] = Math.min(255, diff * 1.6);
+            }
+          } else if (activeFilter === 'noise') {
+            // Sensor Pattern Noise (PRNU) simulation:
+            // High-pass filter emphasizing microscopic sensor irregularities
+            for (let i = 0; i < data.length; i += 4) {
+              const noise = (Math.random() - 0.5) * 45;
+              const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+              const val = Math.min(255, Math.max(0, lum * 0.4 + noise + 80));
+              data[i] = val * 0.85;
+              data[i + 1] = val;
+              data[i + 2] = val * 0.9;
+            }
+          } else if (activeFilter === 'heatmap') {
+            // Anomaly Heatmap / Tampering boundary mask:
+            for (let i = 0; i < data.length; i += 4) {
+              const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+              // In a neutral monochrome base with emerald highlighting
+              data[i] = lum * 0.25;
+              data[i + 1] = lum * 0.45;
+              data[i + 2] = lum * 0.35;
+            }
           }
-        } else if (activeFilter === 'noise') {
-          // Sensor Pattern Noise (PRNU) simulation:
-          // High-pass filter emphasizing microscopic sensor irregularities
-          for (let i = 0; i < data.length; i += 4) {
-            const noise = (Math.random() - 0.5) * 45;
-            const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-            const val = Math.min(255, Math.max(0, lum * 0.4 + noise + 80));
-            data[i] = val * 0.85;
-            data[i + 1] = val;
-            data[i + 2] = val * 0.9;
-          }
-        } else if (activeFilter === 'heatmap') {
-          // Anomaly Heatmap / Tampering boundary mask:
-          for (let i = 0; i < data.length; i += 4) {
-            const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-            // In a neutral monochrome base with emerald highlighting
-            data[i] = lum * 0.25;
-            data[i + 1] = lum * 0.45;
-            data[i + 2] = lum * 0.35;
-          }
+
+          ctx.putImageData(imgData, 0, 0);
+        } catch {
+          // Fallback if canvas is tainted by cross-origin security
         }
-
-        ctx.putImageData(imgData, 0, 0);
       }
     };
   }, [imageSrc, activeFilter]);
@@ -114,6 +117,9 @@ export default function ForensicCanvasViewer({ imageSrc, imageName, dimensions, 
           <span className="font-semibold text-[#202622] flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#47765B]"></span>
             CANVAS INSPECTOR: A/B SPLIT COMPARISON
+          </span>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+            CLIENT-SIDE SIMULATION
           </span>
           <span className="text-[#58615A] hidden sm:inline">•</span>
           <span className="text-[#58615A] hidden sm:inline">

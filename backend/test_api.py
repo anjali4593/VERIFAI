@@ -1,8 +1,20 @@
-import os
 import io
-from PIL import Image
-from fastapi.testclient import TestClient
-from main import app
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient  # type: ignore
+from PIL import Image  # type: ignore
+
+CURRENT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = CURRENT_DIR.parent
+for p in (str(ROOT_DIR), str(CURRENT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+try:
+    from backend.main import app  # type: ignore
+except ImportError:
+    from main import app  # type: ignore
 
 client = TestClient(app)
 

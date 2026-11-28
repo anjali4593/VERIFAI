@@ -1,21 +1,33 @@
-import sys
+import logging
 import os
+import sys
 import tempfile
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from pathlib import Path
 
-# Add model directory to sys.path so 'from predict import predict' works seamlessly
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_DIR = os.path.join(CURRENT_DIR, "model")
-if MODEL_DIR not in sys.path:
-    sys.path.insert(0, MODEL_DIR)
-if CURRENT_DIR not in sys.path:
-    sys.path.insert(0, CURRENT_DIR)
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile  # type: ignore
+from fastapi.middleware.cors import CORSMiddleware  # type: ignore
+from fastapi.responses import JSONResponse  # type: ignore
 
-from predict import predict   # model loads once on import
+# Ensure root and backend directory are in sys.path so modules resolve cleanly
+CURRENT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = CURRENT_DIR.parent
+for p in (str(ROOT_DIR), str(CURRENT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
-app = FastAPI(title="VERIFAI Image Forgery Detection API")
+try:
+    from backend.model.predict import predict  # type: ignore
+except ImportError:
+    from model.predict import predict  # type: ignore
+
+logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] %(message)s")
+logger = logging.getLogger("VERIFAI_API")
+
+app = FastAPI(
+    title="VERIFAI Image Forgery Detection API",
+    description="Error Level Analysis (Q=90, scale=15) + EfficientNet-B0 (CASIA v2 fine-tuned)",
+    version="2.0.0"
+)
 
 # Enable CORS for frontend integration
 app.add_middleware(
@@ -35,29 +47,45 @@ async def custom_http_exception_handler(request, exc):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "service": "VERIFAI Forensics API",
+        "model": "EfficientNet-B0 + ELA (Q=90, scale=15)",
+        "classes": {"0": "authentic", "1": "forged"}
+    }
 
 @app.post("/predict")
-async def run_predict(file: UploadFile = File(...)):
-    if file.content_type not in ("image/jpeg", "image/png"):
-        raise HTTPException(400, "Only JPG and PNG images are allowed")
+async def run_predict(
+    file: UploadFile = File(...),
+    debug: bool = Query(default=False, description="Enable verbose diagnostic prob logging")
+):
+    if file.content_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise HTTPException(400, f"Disallowed format: {file.content_type}. Only JPG, PNG, and WEBP images are allowed.")
+    
     data = await file.read()
     if len(data) == 0:
         raise HTTPException(400, "Uploaded file is empty")
     if len(data) > 10 * 1024 * 1024:
         raise HTTPException(400, "File too large (max 10 MB)")
-    suffix = ".png" if file.content_type == "image/png" else ".jpg"
+    
+    suffix = ".png" if file.content_type == "image/png" else ".webp" if file.content_type == "image/webp" else ".jpg"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(data)
         path = tmp.name
+    
     try:
-        return predict(path)
-    except Exception:
-        raise HTTPException(400, "Could not process this image")
+        result = predict(path, debug=debug)
+        return result
+    except Exception as e:
+        logger.error(f"Inference error on {file.filename}: {e}")
+        raise HTTPException(400, f"Could not process image: {e!s}")
     finally:
         if os.path.exists(path):
-            os.remove(path)
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 if __name__ == "__main__":
-    import uvicorn
+    import uvicorn # type: ignore
     uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

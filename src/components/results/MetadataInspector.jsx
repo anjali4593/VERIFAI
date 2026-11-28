@@ -64,11 +64,22 @@ export default function MetadataInspector({ specimen, isAltered = false }) {
 
   return (
     <div className="bg-[#FFFFFF] rounded-2xl border border-[#E5E7E3] shadow-xs overflow-hidden">
+      {/* Simulation Banner Notice */}
+      <div className="bg-amber-50/80 px-6 py-2.5 border-b border-amber-200/70 text-xs font-mono text-amber-900 flex items-center justify-between gap-2">
+        <span className="font-semibold flex items-center gap-1.5">
+          <Info className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+          SIMULATED METADATA REFERENCE
+        </span>
+        <span className="text-[10px] text-amber-800 hidden sm:inline">
+          Illustrative telemetry values — not output from neural network
+        </span>
+      </div>
+
       {/* Header */}
       <div className="p-6 border-b border-[#E5E7E3] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span className="text-xs font-mono uppercase tracking-wider text-[#58615A] block mb-1">
-            EXIF & STRUCTURAL TELEMETRY
+            EXIF & STRUCTURAL TELEMETRY (ILLUSTRATIVE)
           </span>
           <h3 className="font-serif text-2xl font-bold text-[#202622]">
             Metadata Integrity Audit
