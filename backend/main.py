@@ -6,15 +6,22 @@ from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-# Add model directory to sys.path so 'from predict import predict' works seamlessly
+# Multi-path import resolution so predict is found regardless of execution working directory
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(CURRENT_DIR, "model")
-if MODEL_DIR not in sys.path:
-    sys.path.insert(0, MODEL_DIR)
-if CURRENT_DIR not in sys.path:
-    sys.path.insert(0, CURRENT_DIR)
+PARENT_DIR = os.path.dirname(CURRENT_DIR)
 
-from predict import predict   # model loads once on import
+for d in (MODEL_DIR, CURRENT_DIR, PARENT_DIR):
+    if d and d not in sys.path:
+        sys.path.insert(0, d)
+
+try:
+    from model.predict import predict
+except ImportError:
+    try:
+        from predict import predict
+    except ImportError:
+        from backend.model.predict import predict
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] %(message)s")
 logger = logging.getLogger("VERIFAI_API")

@@ -3,10 +3,19 @@ import os
 import sys
 import logging
 import numpy as np
-import torch
-import timm
-from PIL import Image, ImageChops
-import torchvision.transforms as T
+
+# Clear error handling for forensic dependencies
+try:
+    import torch
+    import timm
+    from PIL import Image, ImageChops
+    import torchvision.transforms as T
+except ImportError as err:
+    raise ImportError(
+        f"[VERIFAI] Missing required forensic dependency: {err}\n"
+        f"Please install dependencies with: pip install -r backend/requirements.txt\n"
+        f"Required: torch, timm, torchvision, pillow, numpy"
+    ) from err
 
 # Configure module logger
 logger = logging.getLogger("VERIFAI_Predict")
@@ -17,18 +26,36 @@ if not logger.handlers:
     logger.setLevel(logging.INFO)
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
-MODEL = timm.create_model("efficientnet_b0", pretrained=False, num_classes=2)
 
-MODEL_DIR = os.path.dirname(os.path.abspath(__file__))
-WEIGHTS_PATH = os.path.join(MODEL_DIR, "forgery_effb0_ela.pth")
-if not os.path.exists(WEIGHTS_PATH) and os.path.exists("forgery_effb0_ela.pth"):
-    WEIGHTS_PATH = "forgery_effb0_ela.pth"
+def resolve_weights_path() -> str:
+    """Find the forgery_effb0_ela.pth model weights file across common execution paths."""
+    candidates = [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "forgery_effb0_ela.pth"),
+        os.path.join(os.getcwd(), "forgery_effb0_ela.pth"),
+        os.path.join(os.getcwd(), "backend", "model", "forgery_effb0_ela.pth"),
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "model", "forgery_effb0_ela.pth"),
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return candidates[0]
 
-if not os.path.exists(WEIGHTS_PATH):
-    raise FileNotFoundError(f"Model weights file not found at {WEIGHTS_PATH}")
+WEIGHTS_PATH = resolve_weights_path()
 
-MODEL.load_state_dict(torch.load(WEIGHTS_PATH, map_location=DEV))
-MODEL.to(DEV).eval()
+def load_forgery_model(weights_path: str = WEIGHTS_PATH, device: str = DEV):
+    """Instantiate and load the fine-tuned EfficientNet-B0 model."""
+    if not os.path.exists(weights_path):
+        raise FileNotFoundError(
+            f"Model weights file 'forgery_effb0_ela.pth' not found at {weights_path}.\n"
+            f"Please ensure the weights file is present in 'backend/model/'."
+        )
+    m = timm.create_model("efficientnet_b0", pretrained=False, num_classes=2)
+    m.load_state_dict(torch.load(weights_path, map_location=device))
+    m.to(device).eval()
+    return m
+
+# Model loaded once on startup for fast inference
+MODEL = load_forgery_model(WEIGHTS_PATH, DEV)
 
 # Standard ELA transformation pipeline matching CASIA v2 training
 TF = T.Compose([
@@ -102,7 +129,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         test_path = sys.argv[1]
     else:
-        test_path = os.path.join(MODEL_DIR, "..", "test_image.jpg")
+        test_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "test_image.jpg")
     if os.path.exists(test_path):
         res = predict(test_path, debug=True)
         print("Prediction Output:\n", res)
