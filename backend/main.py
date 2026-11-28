@@ -1,27 +1,24 @@
-import sys
-import os
-import tempfile
 import logging
-from fastapi import FastAPI, UploadFile, File, HTTPException, Query
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-# Multi-path import resolution so predict is found regardless of execution working directory
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_DIR = os.path.join(CURRENT_DIR, "model")
-PARENT_DIR = os.path.dirname(CURRENT_DIR)
-
-for d in (MODEL_DIR, CURRENT_DIR, PARENT_DIR):
-    if d and d not in sys.path:
-        sys.path.insert(0, d)
+# Ensure root and backend directory are in sys.path so modules resolve cleanly
+CURRENT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = CURRENT_DIR.parent
+for p in (str(ROOT_DIR), str(CURRENT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 try:
-    from model.predict import predict
+    from backend.model.predict import predict
 except ImportError:
-    try:
-        from backend.model.predict import predict
-    except ImportError:
-        from predict import predict  # type: ignore[import-not-found]
+    from model.predict import predict  # type: ignore[import-not-found]
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] %(message)s")
 logger = logging.getLogger("VERIFAI_API")

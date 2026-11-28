@@ -1,21 +1,14 @@
 import io
+import logging
 import os
 import sys
-import logging
-import numpy as np
+from typing import Any, Dict
 
-# Clear error handling for forensic dependencies
-try:
-    import torch
-    import timm
-    from PIL import Image, ImageChops
-    import torchvision.transforms as T
-except ImportError as err:
-    raise ImportError(
-        f"[VERIFAI] Missing required forensic dependency: {err}\n"
-        f"Please install dependencies with: pip install -r backend/requirements.txt\n"
-        f"Required: torch, timm, torchvision, pillow, numpy"
-    ) from err
+import numpy as np
+import timm
+import torch
+import torchvision.transforms as T
+from PIL import Image, ImageChops
 
 # Configure module logger
 logger = logging.getLogger("VERIFAI_Predict")

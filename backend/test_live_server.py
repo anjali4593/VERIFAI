@@ -1,16 +1,26 @@
+import io
+import json
 import os
 import sys
-import time
-import io
 import threading
-import urllib.request
+import time
 import urllib.error
-import json
+import urllib.request
+from pathlib import Path
+
+import uvicorn
 from PIL import Image
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import uvicorn
-from main import app
+CURRENT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = CURRENT_DIR.parent
+for p in (str(ROOT_DIR), str(CURRENT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+try:
+    from backend.main import app
+except ImportError:
+    from main import app  # type: ignore[import-not-found]
 
 # Start uvicorn in a separate thread
 server_thread = None

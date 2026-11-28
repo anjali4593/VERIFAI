@@ -1,21 +1,23 @@
 import asyncio
 import io
-import os
 import sys
 from pathlib import Path
+
+from fastapi import HTTPException, UploadFile
 from PIL import Image
-from fastapi import UploadFile, HTTPException
 from starlette.datastructures import Headers
 
-# Ensure backend directory is in sys.path so 'import main' resolves cleanly in all IDEs
+# Ensure backend and root directories are in sys.path
 CURRENT_DIR = Path(__file__).resolve().parent
-if str(CURRENT_DIR) not in sys.path:
-    sys.path.insert(0, str(CURRENT_DIR))
+ROOT_DIR = CURRENT_DIR.parent
+for p in (str(ROOT_DIR), str(CURRENT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 try:
-    import main
-except ImportError:
     from backend import main
+except ImportError:
+    import main  # type: ignore[import-not-found]
 
 async def test_all_endpoints():
     print("--- 1. Testing GET /health ---")
