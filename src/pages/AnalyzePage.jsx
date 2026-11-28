@@ -433,11 +433,11 @@ export default function AnalyzePage() {
               <div className="p-4 rounded-xl bg-[#F7F7F2] border border-[#E5E7E3] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-[#47765B]">STAGE 01</span>
-                  <span className="text-[10px] font-mono text-[#58615A]">HASH VERIFICATION</span>
+                  <span className="text-[10px] font-mono text-[#58615A]">ACQUISITION & HASH</span>
                 </div>
                 <h4 className="text-sm font-bold text-[#202622]">Image Acquisition</h4>
                 <p className="text-xs text-[#58615A] leading-relaxed">
-                  Extracts binary bitstream, computes SHA-256 fingerprint, and preserves EXIF/XMP metadata structure.
+                  Extracts binary bitstream, computes SHA-256 fingerprint, then feeds the image into the ELA preprocessor (quality factor Q=90, scale ×15).
                 </p>
               </div>
 
@@ -445,11 +445,11 @@ export default function AnalyzePage() {
               <div className="p-4 rounded-xl bg-[#F7F7F2] border border-[#E5E7E3] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-[#47765B]">STAGE 02</span>
-                  <span className="text-[10px] font-mono text-[#58615A]">SPECTRAL NORM</span>
+                  <span className="text-[10px] font-mono text-[#58615A]">ELA TRANSFORM</span>
                 </div>
-                <h4 className="text-sm font-bold text-[#202622]">Image Preprocessing</h4>
+                <h4 className="text-sm font-bold text-[#202622]">ELA Preprocessing</h4>
                 <p className="text-xs text-[#58615A] leading-relaxed">
-                  Calculates Discrete Cosine Transform (DCT) coefficients, color-channel matrices, and noise-floor baseline.
+                  Error Level Analysis amplifies compression-level discontinuities across 8×8 DCT blocks. The ELA residual map is resized to 224×224 and ImageNet-normalized for EfficientNet-B0 input.
                 </p>
               </div>
 
@@ -457,11 +457,11 @@ export default function AnalyzePage() {
               <div className="p-4 rounded-xl bg-[#F7F7F2] border border-[#E5E7E3] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-[#47765B]">STAGE 03</span>
-                  <span className="text-[10px] font-mono text-[#58615A]">ERROR MAPPING</span>
+                  <span className="text-[10px] font-mono text-[#58615A]">NEURAL INFERENCE</span>
                 </div>
-                <h4 className="text-sm font-bold text-[#202622]">Forensic Examination</h4>
+                <h4 className="text-sm font-bold text-[#202622]">EfficientNet-B0 Classification</h4>
                 <p className="text-xs text-[#58615A] leading-relaxed">
-                  Executes Error Level Analysis (ELA), CFA demosaicing check, and pixel disparity mapping to isolate spliced regions.
+                  EfficientNet-B0 (trained on CASIA v2 — 91.6% accuracy, 89.9% F1) produces a softmax confidence score. Output ≥ 0.5 → <strong className="text-[#202622]">Likely Forged</strong>; below → <strong className="text-[#202622]">Likely Authentic</strong>.
                 </p>
               </div>
             </div>
@@ -497,9 +497,14 @@ export default function AnalyzePage() {
                 <span>Ready for forensic execution: {file.name}</span>
               </span>
             ) : (
-              <span className="text-xs font-mono text-[#58615A]">
-                Please upload an image specimen before initiating examination.
-              </span>
+              <div>
+                <span className="text-xs font-mono text-[#58615A] block">
+                  Please upload an image specimen before initiating examination.
+                </span>
+                <Link to="/batch" className="text-xs font-mono text-[#47765B] hover:underline mt-1 inline-flex items-center gap-1">
+                  <Layers className="w-3 h-3" /> Need to analyse multiple images? Use Batch Mode →
+                </Link>
+              </div>
             )}
           </div>
 

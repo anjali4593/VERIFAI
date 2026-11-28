@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { ShieldCheck, Crosshair, Menu, X, ArrowUpRight } from 'lucide-react';
+import { ShieldCheck, Crosshair, Menu, X, ArrowUpRight, Layers } from 'lucide-react';
 
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -56,6 +56,13 @@ export default function Navbar() {
             <span className="w-1.5 h-1.5 rounded-full bg-[#47765B]"></span>
           </Link>
           <Link 
+            to="/batch" 
+            className="hover:text-[#202622] transition-colors py-1 flex items-center gap-1.5"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#47765B]" />
+            Batch
+          </Link>
+          <Link 
             to="/technology" 
             className="hover:text-[#202622] transition-colors py-1"
           >
@@ -108,7 +115,15 @@ export default function Navbar() {
               className="py-2 hover:text-[#47765B] flex items-center justify-between"
             >
               <span>Analyze</span>
-              <span className="text-xs px-2 py-0.5 rounded bg-[#E7EEE7] text-[#47765B] font-semibold">Active Tool</span>
+              <span className="text-xs px-2 py-0.5 rounded bg-[#E7EEE7] text-[#47765B] font-semibold">Single Image</span>
+            </Link>
+            <Link
+              to="/batch"
+              onClick={() => setMobileMenuOpen(false)}
+              className="py-2 hover:text-[#47765B] flex items-center justify-between"
+            >
+              <span className="flex items-center gap-2"><Layers className="w-4 h-4 text-[#47765B]" />Batch Analysis</span>
+              <span className="text-xs px-2 py-0.5 rounded bg-[#E7EEE7] text-[#47765B] font-semibold">Multi-Image</span>
             </Link>
             <Link
               to="/technology"

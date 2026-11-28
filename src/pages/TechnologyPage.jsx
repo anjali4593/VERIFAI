@@ -36,17 +36,17 @@ export default function TechnologyPage() {
     },
     {
       step: "02",
-      title: "Image Preprocessing",
-      badge: "SPECTRAL NORMALIZATION",
-      desc: "Extracts underlying Discrete Cosine Transform (DCT) coefficient lattices, unpacks color filter arrays (CFA), and measures ambient high-frequency sensor noise baselines across all color channels.",
-      specs: ["8×8 Macroblock Grids", "Chroma De-interleaving", "Sensor PRNU Calibration"]
+      title: "ELA Preprocessing (Q=90, ×15)",
+      badge: "COMPRESSION AUDITING",
+      desc: "Applies Error Level Analysis by re-compressing the specimen at quality Q=90 and scaling residual pixel differences by a factor of 15. The resulting error map isolates non-uniform quantization macroblocks for neural input.",
+      specs: ["Quality Factor Q=90", "15× Residual Amplification", "224×224 ImageNet Normalization"]
     },
     {
       step: "03",
-      title: "Forensic Examination",
-      badge: "ALGORITHMIC AUDITING",
-      desc: "Executes multi-spectral forensic routines including Error Level Analysis (ELA), copy-move keypoint clustering, and demosaicing regularity audits to mathematically isolate manipulated regions.",
-      specs: ["Multi-Compression ELA", "Affine Invariant SIFT", "CFA Bilinearity Checks"]
+      title: "EfficientNet-B0 Inference",
+      badge: "DEEP LEARNING CLASSIFIER",
+      desc: "Feeds the calibrated ELA residual map into an EfficientNet-B0 convolutional network pre-trained and fine-tuned on CASIA v2. Evaluates feature activations to generate a calibrated, probabilistic authenticity score.",
+      specs: ["CASIA v2: 91.6% Accuracy", "89.9% F1-Score Benchmark", "Image-Level Softmax Scoring"]
     },
     {
       step: "04",

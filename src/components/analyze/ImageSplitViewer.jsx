@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Eye, Layers, ZoomIn, ZoomOut, RotateCcw, Sliders, Maximize2, AlertCircle } from 'lucide-react';
 
 export default function ImageSplitViewer({ specimen, activeMode, setActiveMode }) {
+  const isAltered = specimen?.altered ?? (specimen?.verdict === 'manipulated');
+  const dimensions = specimen?.dimensions || '1920 × 1080 px';
   const [sliderPos, setSliderPos] = useState(50); // percentage 0 to 100
   const [isDragging, setIsDragging] = useState(false);
   const containerRef = useRef(null);
@@ -153,7 +155,7 @@ export default function ImageSplitViewer({ specimen, activeMode, setActiveMode }
                   FORENSIC OVERLAY: {activeMode.toUpperCase()}
                 </span>
                 <span className="text-[#E7EEE7] bg-[#47765B] px-2 py-0.5 rounded text-[10px]">
-                  {specimen.altered ? "DISCONTINUITY FOUND" : "UNIFORM SURFACE"}
+                  {isAltered ? "DISCONTINUITY FOUND" : "UNIFORM SURFACE"}
                 </span>
               </div>
 
@@ -167,31 +169,31 @@ export default function ImageSplitViewer({ specimen, activeMode, setActiveMode }
 
                 {/* Spliced / Anomaly Highlight Box */}
                 <div className={`w-36 h-28 rounded p-3 flex flex-col justify-between border-2 ${
-                  specimen.altered 
+                  isAltered 
                     ? 'border-[#E7EEE7] bg-[#47765B]/40 shadow-sm'
                     : 'border-[#58615A] bg-[#202622] opacity-80'
                 }`}>
                   <div className="flex justify-between text-[10px] font-mono text-[#FFFFFF]">
-                    <span>{specimen.altered ? "RESAMPLE ANOMALY" : "HOMOGENEOUS"}</span>
-                    <span className="font-bold text-[#FFFFFF]">{specimen.altered ? "34.8 dB" : "1.2 dB"}</span>
+                    <span>{isAltered ? "RESAMPLE ANOMALY" : "HOMOGENEOUS"}</span>
+                    <span className="font-bold text-[#FFFFFF]">{isAltered ? "34.8 dB" : "1.2 dB"}</span>
                   </div>
                   <div className="text-center py-1">
                     <span className="text-xs font-mono font-bold text-[#FFFFFF]">
-                      {specimen.altered ? "ERR LEVEL +82%" : "BASELINE ERROR"}
+                      {isAltered ? "ERR LEVEL +82%" : "BASELINE ERROR"}
                     </span>
                     <p className="text-[9px] font-mono text-[#E7EEE7]">
-                      {specimen.altered ? "Block Grid Inconsistency" : "Standard Quantization"}
+                      {isAltered ? "Block Grid Inconsistency" : "Standard Quantization"}
                     </p>
                   </div>
                   <div className="text-[9px] font-mono text-[#E7EEE7] text-right">
-                    {specimen.altered ? "SPLICED AT [X:240, Y:180]" : "UNIFORM NOISE"}
+                    {isAltered ? "SPLICED AT [X:240, Y:180]" : "UNIFORM NOISE"}
                   </div>
                 </div>
               </div>
 
               <div className="flex justify-between items-center text-[10px] font-mono text-[#E7EEE7] border-t border-[#47765B]/30 pt-2">
                 <span>FILTER: MULTI-SPECTRAL DISPARITY</span>
-                <span>CERTAINTY: {specimen.altered ? "94.8%" : "99.1%"}</span>
+                <span>CERTAINTY: {isAltered ? "94.8%" : "99.1%"}</span>
               </div>
             </div>
           </div>
@@ -229,7 +231,7 @@ export default function ImageSplitViewer({ specimen, activeMode, setActiveMode }
           <span>Drag the center divider left/right to compare raw pixels against the calculated forensic error gradient.</span>
         </span>
         <span className="font-mono text-[11px] text-[#202622]">
-          Resolution: <strong>{specimen.dimensions}</strong>
+          Resolution: <strong>{dimensions}</strong>
         </span>
       </div>
     </div>
