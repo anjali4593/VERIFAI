@@ -475,6 +475,7 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
 
             <Link
               to="/analyze"
+              state={{ focusUpload: true, reset: Date.now() }}
               className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-md bg-[#47765B] text-[#FFFFFF] text-sm font-medium hover:bg-[#385F48] transition-colors shadow-sm"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -497,6 +498,7 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <Link
             to="/analyze"
+            state={{ focusUpload: true, reset: Date.now() }}
             className="inline-flex items-center gap-2 text-sm font-medium text-[#58615A] hover:text-[#202622] transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -1322,6 +1324,7 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
             {/* Analyze Another Image Button */}
             <Link
               to="/analyze"
+              state={{ focusUpload: true, reset: Date.now() }}
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-md bg-[#FFFFFF] text-[#202622] text-sm font-medium hover:bg-[#E7EEE7]/40 transition-colors border border-[#E5E7E3] cursor-pointer"
             >
               <RefreshCw className="w-4 h-4 text-[#58615A]" />

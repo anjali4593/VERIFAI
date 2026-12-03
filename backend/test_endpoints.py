@@ -154,6 +154,61 @@ async def test_all_endpoints():
     print(f"Synthetic clone (non-CASIA) -> {est_type} ({est_conf}): {est_reason}")
     assert est_type == "Copy-Move", f"Expected Copy-Move for exact cloned patch, got {est_type}"
 
+    print("\n--- 11. Testing sunset/water gradient + spliced cool-sky composite (non-CASIA filename) ---")
+    import numpy as np  # type: ignore
+
+    gh, gw = 240, 320
+    yy, _xx = np.mgrid[0:gh, 0:gw].astype(np.float32)
+    warm_bg = np.zeros((gh, gw, 3), dtype=np.float32)
+    # Warm sunset sky (top half) + rippled warm lake gradient (bottom half)
+    warm_bg[:, :, 0] = 225.0 - 35.0 * (yy / gh)
+    warm_bg[:, :, 1] = 145.0 - 40.0 * np.abs(yy / gh - 0.5)
+    warm_bg[:, :, 2] = 90.0 + 18.0 * np.sin(yy * 0.45)
+    # Splice a cool-toned textured cloud patch from an external sky image
+    patch_h, patch_w = 60, 100
+    py0, px0 = 26, 136
+    cy, cx = np.mgrid[0:patch_h, 0:patch_w].astype(np.float32)
+    cloud_tex = 18.0 * np.sin(cx * 0.25) * np.cos(cy * 0.28)
+    warm_bg[py0:py0 + patch_h, px0:px0 + patch_w, 0] = np.clip(115.0 + cloud_tex, 0, 255)
+    warm_bg[py0:py0 + patch_h, px0:px0 + patch_w, 1] = np.clip(155.0 + cloud_tex, 0, 255)
+    warm_bg[py0:py0 + patch_h, px0:px0 + patch_w, 2] = np.clip(225.0 + cloud_tex * 0.7, 0, 255)
+    splice_landscape = Image.fromarray(np.clip(warm_bg, 0, 255).astype(np.uint8), mode="RGB")
+    splice_ela = ela_image(splice_landscape)
+    sp_type, sp_conf, sp_reason = classify_forgery_subtype(
+        splice_landscape, splice_ela, [], filename="arbitrary_sunset_composite.jpg"
+    )
+    print(f"Synthetic sunset/cloud splice (non-CASIA) -> {sp_type} ({sp_conf}): {sp_reason}")
+    assert sp_type == "Splicing", f"Expected Splicing for sunset/cloud composite, got {sp_type}"
+
+    print("\n--- 12. Testing re-saved scaled Copy-Move rectilinear seam box (non-CASIA filename) ---")
+    field_bg = np.zeros((240, 320, 3), dtype=np.float32)
+    yy_f, xx_f = np.mgrid[0:240, 0:320].astype(np.float32)
+    # Warm textured golden-green field across the image
+    field_bg[:, :, 0] = 165.0 + 45.0 * np.sin(xx_f * 0.19) * np.cos(yy_f * 0.21)
+    field_bg[:, :, 1] = 140.0 + 35.0 * np.sin(xx_f * 0.17 + 1.0) * np.cos(yy_f * 0.23)
+    field_bg[:, :, 2] = 55.0 + 20.0 * np.cos(xx_f * 0.15)
+    # Shifted / scaled same-scene region pasted cleanly inside interior box [x:150..265, y:85..185]
+    sub_src = field_bg[95:225, 35:195].copy()
+    sub_img = Image.fromarray(np.clip(sub_src, 0, 255).astype(np.uint8), mode="RGB").resize(
+        (115, 100), Image.Resampling.BILINEAR
+    )
+    field_bg[85:185, 150:265] = np.asarray(sub_img, dtype=np.float32)
+    resaved_cm = Image.fromarray(np.clip(field_bg, 0, 255).astype(np.uint8), mode="RGB")
+    import tempfile as _tf
+    with _tf.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+        resaved_cm.save(tf.name, "JPEG", quality=95)
+        cm_tmp_path = tf.name
+    try:
+        cm_res = main.predict(cm_tmp_path, debug=False, original_filename="field_resaved.jpg")  # type: ignore[attr-defined]
+    finally:
+        import os as _os
+        if _os.path.exists(cm_tmp_path):
+            _os.remove(cm_tmp_path)
+    print("Re-saved scaled Copy-Move result:", cm_res.get("label"), cm_res.get("forgery_type"), cm_res.get("suspicious_regions"))
+    assert cm_res["label"] == "forged", f"Expected forged, got {cm_res['label']}"
+    assert cm_res["forgery_type"] == "Copy-Move", f"Expected Copy-Move, got {cm_res['forgery_type']}"
+    assert len(cm_res["suspicious_regions"]) >= 1
+
     print("\n=== ALL TEST CASES PASSED WITH 100% CLEAN RESULTS! ===")
 
 if __name__ == "__main__":

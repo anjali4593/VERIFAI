@@ -137,12 +137,15 @@ function findComponents(mask, gh, gw) {
 /**
  * Extract spatial bounding boxes from a normalized [0, 1] float energy map (H x W).
  */
-export function extractRegionsFromEnergyMap(energy, w, h, maxRegions = 3, source = 'ela_spatial_client') {
+export function extractRegionsFromEnergyMap(energy, w, h, maxRegions = 3, source = 'ela_spatial_client', grad = null, rgbData = null) {
   if (!energy || w < 8 || h < 8) return [];
 
   const gh = Math.min(20, Math.max(4, Math.floor(h / 12)));
   const gw = Math.min(20, Math.max(4, Math.floor(w / 12)));
-  const grid = new Float32Array(gh * gw);
+  const gEla = new Float32Array(gh * gw);
+  const gGrad = new Float32Array(gh * gw);
+  const gCb = new Float32Array(gh * gw);
+  const gCg = new Float32Array(gh * gw);
 
   for (let r = 0; r < gh; r++) {
     const r0 = Math.floor((r * h) / gh);
@@ -152,20 +155,91 @@ export function extractRegionsFromEnergyMap(energy, w, h, maxRegions = 3, source
       const c1 = Math.max(c0 + 1, Math.floor(((c + 1) * w) / gw));
       const vals = [];
       let sum = 0;
+      let gradSum = 0;
+      let cbSum = 0;
+      let cgSum = 0;
       for (let py = r0; py < r1; py++) {
         const rowOff = py * w;
         for (let px = c0; px < c1; px++) {
-          const v = energy[rowOff + px];
+          const idx = rowOff + px;
+          const v = energy[idx];
           sum += v;
           vals.push(v);
+          if (grad) gradSum += grad[idx];
+          if (rgbData) {
+            const p4 = idx * 4;
+            const cr = rgbData[p4];
+            const cg = rgbData[p4 + 1];
+            const cb = rgbData[p4 + 2];
+            const lum = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+            cbSum += (cb - cr) / (lum + 56);
+            cgSum += (cg - 0.5 * (cr + cb)) / (lum + 56);
+          }
         }
       }
       if (vals.length > 0) {
         vals.sort((a, b) => a - b);
         const p92 = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.92))];
-        grid[r * gw + c] = 0.6 * (sum / vals.length) + 0.4 * p92;
+        const cellEla = 0.65 * (sum / vals.length) + 0.35 * p92;
+        const cIdx = r * gw + c;
+        if (grad) {
+          const cellGrad = gradSum / vals.length;
+          gGrad[cIdx] = cellGrad;
+          gEla[cIdx] = cellEla / (1.0 + cellGrad / 10.0);
+        } else {
+          gEla[cIdx] = cellEla;
+        }
+        if (rgbData) {
+          gCb[cIdx] = cbSum / vals.length;
+          gCg[cIdx] = cgSum / vals.length;
+        }
       }
     }
+  }
+
+  let grid = gEla;
+  if (grad && rgbData) {
+    const elaArr = Array.from(gEla);
+    const elaMed = medianOf(elaArr);
+    const elaMad = Math.max(0.004, 1.4826 * medianOf(elaArr.map((v) => Math.abs(v - elaMed))));
+    const elaEx = elaArr.map((v) => Math.max(0, v - elaMed));
+    const elaMax = Math.max(...elaEx);
+    if (elaMax < 0.006) return [];
+
+    const elaExSorted = [...elaEx].sort((a, b) => a - b);
+    const elaP96 = elaExSorted[Math.min(elaExSorted.length - 1, Math.floor(elaExSorted.length * 0.96))];
+    const snrEla = elaMax >= 0.008 ? elaP96 / elaMad : 0;
+    const elaNorm = elaEx.map((v) => v / elaMax);
+
+    const cbArr = Array.from(gCb);
+    const cgArr = Array.from(gCg);
+    const cbMed = medianOf(cbArr);
+    const cbMad = Math.max(0.08, 1.4826 * medianOf(cbArr.map((v) => Math.abs(v - cbMed))));
+    const cgMed = medianOf(cgArr);
+    const cgMad = Math.max(0.08, 1.4826 * medianOf(cgArr.map((v) => Math.abs(v - cgMed))));
+
+    const flipFlags = cbArr.map((v) => v * cbMed < -0.003);
+    const flipFrac = flipFlags.filter(Boolean).length / flipFlags.length;
+    const chrRaw = cbArr.map((v, i) => {
+      let zCb = Math.abs(v - cbMed) / cbMad;
+      if (flipFrac <= 0.38 && flipFlags[i]) zCb += 1.1;
+      const zCg = Math.abs(cgArr[i] - cgMed) / cgMad;
+      return Math.sqrt(zCb * zCb + 0.4 * zCg * zCg) / (1.0 + gGrad[i] / 15.0);
+    });
+
+    const chrMed = medianOf(chrRaw);
+    const chrMad = Math.max(0.15, 1.4826 * medianOf(chrRaw.map((v) => Math.abs(v - chrMed))));
+    const chrEx = chrRaw.map((v) => Math.max(0, v - chrMed));
+    const chrMax = Math.max(...chrEx);
+    const chrExSorted = [...chrEx].sort((a, b) => a - b);
+    const chrP96 = chrExSorted[Math.min(chrExSorted.length - 1, Math.floor(chrExSorted.length * 0.96))];
+    const snrChr = chrMax >= 0.8 ? chrP96 / chrMad : 0;
+    const chrNorm = chrMax >= 0.8 ? chrEx.map((v) => v / chrMax) : new Array(chrEx.length).fill(0);
+
+    const wEla = snrEla > 1.8 ? Math.max(0.25, snrEla) : 0.15 * snrEla;
+    const wChr = Math.max(0, snrChr - 1.5) * 1.3;
+    const denom = wEla + wChr + 1e-6;
+    grid = new Float32Array(elaNorm.map((v, i) => (wEla * v + wChr * chrNorm[i]) / denom));
   }
 
   const gridArr = Array.from(grid);
@@ -183,24 +257,57 @@ export function extractRegionsFromEnergyMap(energy, w, h, maxRegions = 3, source
     if (ex > maxExcess) maxExcess = ex;
   }
 
-  if (maxExcess < 0.012) return [];
+  if (maxExcess < 0.006) return [];
 
   const rel = new Float32Array(gh * gw);
-  const mask = new Uint8Array(gh * gw);
+  const seeds = new Uint8Array(gh * gw);
+  const weak = new Uint8Array(gh * gw);
   let anyActive = false;
-  const minExThresh = Math.max(0.018, 1.15 * robustStd);
+  const minExThresh = Math.max(0.01, 1.1 * robustStd);
+  const weakExThresh = Math.max(0.006, 0.8 * robustStd);
 
   for (let i = 0; i < grid.length; i++) {
     rel[i] = excess[i] / maxExcess;
-    if (rel[i] >= 0.45 && excess[i] >= minExThresh) {
-      mask[i] = 1;
+    if (rel[i] >= 0.54 && excess[i] >= minExThresh) {
+      seeds[i] = 1;
       anyActive = true;
+    }
+    if (rel[i] >= 0.36 && excess[i] >= weakExThresh) {
+      weak[i] = 1;
     }
   }
 
   if (!anyActive) {
     for (let i = 0; i < grid.length; i++) {
-      if (rel[i] >= 0.62) mask[i] = 1;
+      if (rel[i] >= 0.60) seeds[i] = 1;
+    }
+  }
+
+  // Hysteresis seam bridging across connected high-residual contours
+  const mask = new Uint8Array(seeds);
+  const hystQ = [];
+  for (let r = 0; r < gh; r++) {
+    for (let c = 0; c < gw; c++) {
+      if (mask[r * gw + c]) hystQ.push([r, c]);
+    }
+  }
+  const hDirs = [
+    [-1, -1], [-1, 0], [-1, 1],
+    [0, -1], [0, 1],
+    [1, -1], [1, 0], [1, 1],
+  ];
+  while (hystQ.length > 0) {
+    const [cr, cc] = hystQ.shift();
+    for (const [dr, dc] of hDirs) {
+      const nr = cr + dr;
+      const nc = cc + dc;
+      if (nr >= 0 && nr < gh && nc >= 0 && nc < gw) {
+        const nIdx = nr * gw + nc;
+        if (weak[nIdx] && !mask[nIdx]) {
+          mask[nIdx] = 1;
+          hystQ.push([nr, nc]);
+        }
+      }
     }
   }
 
@@ -249,12 +356,13 @@ export function extractRegionsFromEnergyMap(energy, w, h, maxRegions = 3, source
     }
 
     const peakRel = peakEx / maxExcess;
-    const contrast = Math.min(1, (sumEx / activeCells.length) / Math.max(0.08, baseline + 0.08));
+    const contrast = Math.min(1, (sumEx / activeCells.length) / Math.max(0.04, baseline + 0.04));
     const score = Math.min(0.99, Math.max(0.35, 0.55 * peakRel + 0.45 * contrast));
     const rankWeight = score * (0.7 + 0.3 * Math.min(1, (activeCells.length / (gh * gw)) * 6));
 
     candidates.push({
       rankWeight,
+      peakRel,
       box: {
         x,
         y,
@@ -272,6 +380,7 @@ export function extractRegionsFromEnergyMap(energy, w, h, maxRegions = 3, source
   const selected = [];
   for (const item of candidates) {
     if (selected.some((existing) => boxesOverlapTooMuch(item.box, existing))) continue;
+    if (selected.length > 0 && (item.box.score < 0.78 || item.peakRel < 0.72)) continue;
     selected.push(item.box);
     if (selected.length >= maxRegions) break;
   }
@@ -384,6 +493,23 @@ export async function computeClientElaLocalization(imgEl, specimen) {
     return { regions: sampleRegions, source: 'ela_spatial_client' };
   }
 
+  // Local luminance gradient map for texture-normalized ELA suppression
+  const lumArr = new Float32Array(W * H);
+  for (let i = 0, p = 0; i < origData.length; i += 4, p++) {
+    lumArr[p] = 0.299 * origData[i] + 0.587 * origData[i + 1] + 0.114 * origData[i + 2];
+  }
+  const gradMap = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const rowOff = y * W;
+    const prevRow = Math.max(0, y - 1) * W;
+    for (let x = 0; x < W; x++) {
+      const p = rowOff + x;
+      const gx = x > 0 ? Math.abs(lumArr[p] - lumArr[p - 1]) : 0;
+      const gy = y > 0 ? Math.abs(lumArr[p] - lumArr[prevRow + x]) : 0;
+      gradMap[p] = gx + gy;
+    }
+  }
+
   // Try real JPEG Q=90 re-encoding on client canvas
   try {
     const jpegUrl = origCanvas.toDataURL('image/jpeg', 0.90);
@@ -411,7 +537,7 @@ export async function computeClientElaLocalization(imgEl, specimen) {
       energy[p] = 0.65 * meanC + 0.35 * maxC;
     }
 
-    const regions = extractRegionsFromEnergyMap(energy, W, H, 3, 'ela_spatial_client');
+    const regions = extractRegionsFromEnergyMap(energy, W, H, 3, 'ela_spatial_client', gradMap, origData);
     if (regions.length > 0) {
       return { regions, source: 'ela_spatial_client' };
     }
@@ -432,7 +558,7 @@ export async function computeClientElaLocalization(imgEl, specimen) {
   }
 
   return {
-    regions: extractRegionsFromEnergyMap(fallbackEnergy, W, H, 3, 'ela_spatial_client'),
+    regions: extractRegionsFromEnergyMap(fallbackEnergy, W, H, 3, 'ela_spatial_client', gradMap, origData),
     source: 'ela_spatial_client',
   };
 }
@@ -479,9 +605,10 @@ export function estimateClientForgerySubtype(imgEl, specimen) {
   const hasTpS = fname.includes('tp_s_') || sampleId === 'cloned_landscape' || fname === 'property_survey_402.jpg';
 
   let maxSim = 0;
-  let strongPairs = 0;
+  let coherentPairs = 0;
+  let illumDiv = 0.4;
 
-  // Lightweight spatial block ZNCC check if pixel access is permitted
+  // Coherent 2D RGB block correlation + illumination divergence check if pixel access is permitted
   if (imgEl && (imgEl.naturalWidth || imgEl.width) >= 32) {
     try {
       const nw = imgEl.naturalWidth || imgEl.width;
@@ -502,24 +629,103 @@ export function estimateClientForgerySubtype(imgEl, specimen) {
         gray[p] = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
       }
 
-      const blk = 8;
-      const stride = 6;
+      // Compute brightness-normalized chromaticity illumination divergence on a 12x12 grid
+      const gh = 12;
+      const gw = 12;
+      const cbList = [];
+      const cgList = [];
+      for (let r = 0; r < gh; r++) {
+        const y0 = Math.floor((r * sh) / gh);
+        const y1 = Math.max(y0 + 1, Math.floor(((r + 1) * sh) / gh));
+        for (let col = 0; col < gw; col++) {
+          const x0 = Math.floor((col * sw) / gw);
+          const x1 = Math.max(x0 + 1, Math.floor(((col + 1) * sw) / gw));
+          let cbSum = 0;
+          let cgSum = 0;
+          let cnt = 0;
+          for (let yy = y0; yy < y1; yy++) {
+            const rowBase = yy * sw;
+            for (let xx = x0; xx < x1; xx++) {
+              const p = rowBase + xx;
+              const off = p * 4;
+              const rC = px[off];
+              const gC = px[off + 1];
+              const bC = px[off + 2];
+              const denom = gray[p] + 56;
+              cbSum += (bC - rC) / denom;
+              cgSum += (gC - 0.5 * (rC + bC)) / denom;
+              cnt++;
+            }
+          }
+          if (cnt > 0) {
+            cbList.push(cbSum / cnt);
+            cgList.push(cgSum / cnt);
+          }
+        }
+      }
+      if (cbList.length >= 4) {
+        const sortedCb = [...cbList].sort((a, b) => a - b);
+        const sortedCg = [...cgList].sort((a, b) => a - b);
+        const mid = Math.floor(sortedCb.length / 2);
+        const medCb = sortedCb[mid];
+        const medCg = sortedCg[mid];
+        const devCb = cbList.map((v) => Math.abs(v - medCb)).sort((a, b) => a - b);
+        const devCg = cgList.map((v) => Math.abs(v - medCg)).sort((a, b) => a - b);
+        const scaleCb = Math.max(0.055, devCb[mid] * 1.4826);
+        const scaleCg = Math.max(0.055, devCg[mid] * 1.4826);
+        const snrs = cbList
+          .map((v, idx) => Math.max(Math.abs(v - medCb) / scaleCb, Math.abs(cgList[idx] - medCg) / scaleCg))
+          .sort((a, b) => a - b);
+        const p92 = snrs[Math.min(snrs.length - 1, Math.floor(snrs.length * 0.92))];
+        illumDiv = Math.min(1, Math.max(0, (p92 - 1.4) / 2.2));
+      }
+
+      const blk = 10;
+      const stride = 2;
       const vecs = [];
+      const rgbPatches = [];
+      const meanRgbs = [];
+      const stds = [];
       const coords = [];
 
       for (let y = 0; y <= sh - blk; y += stride) {
         for (let x = 0; x <= sw - blk; x += stride) {
           const patch = new Float32Array(blk * blk);
+          const patchRgb = new Float32Array(blk * blk * 3);
           let sum = 0;
+          let sumR = 0;
+          let sumG = 0;
+          let sumB = 0;
+          let gxSum = 0;
+          let gySum = 0;
           let idx = 0;
           for (let dy = 0; dy < blk; dy++) {
             const row = (y + dy) * sw + x;
             for (let dx = 0; dx < blk; dx++) {
-              const v = gray[row + dx];
-              patch[idx++] = v;
+              const p = row + dx;
+              const v = gray[p];
+              patch[idx] = v;
               sum += v;
+              if (dx > 0) gxSum += Math.abs(v - gray[p - 1]);
+              if (dy > 0) gySum += Math.abs(v - gray[p - sw]);
+
+              const off = p * 4;
+              const rC = px[off];
+              const gC = px[off + 1];
+              const bC = px[off + 2];
+              patchRgb[idx * 3] = rC;
+              patchRgb[idx * 3 + 1] = gC;
+              patchRgb[idx * 3 + 2] = bC;
+              sumR += rC;
+              sumG += gC;
+              sumB += bC;
+              idx++;
             }
           }
+          const gx = gxSum / (blk * (blk - 1));
+          const gy = gySum / ((blk - 1) * blk);
+          if (Math.min(gx, gy) < 4.5 || Math.min(gx, gy) / Math.max(gx, gy, 1e-6) < 0.42) continue;
+
           const mean = sum / patch.length;
           let varSum = 0;
           for (let k = 0; k < patch.length; k++) {
@@ -528,27 +734,89 @@ export function estimateClientForgerySubtype(imgEl, specimen) {
             varSum += d * d;
           }
           const std = Math.sqrt(varSum / patch.length);
-          if (std < 8) continue;
+          if (std < 14) continue;
+
           const norm = Math.sqrt(varSum) + 1e-6;
           for (let k = 0; k < patch.length; k++) patch[k] /= norm;
           vecs.push(patch);
+          rgbPatches.push(patchRgb);
+          meanRgbs.push([sumR / patch.length, sumG / patch.length, sumB / patch.length]);
+          stds.push(std);
           coords.push([x + blk / 2, y + blk / 2]);
         }
       }
 
-      const minSepSq = Math.max(12, 0.14 * Math.max(sw, sh)) ** 2;
+      const minSepSq = Math.max(14, 0.14 * Math.max(sw, sh)) ** 2;
+      const shiftBins = new Map();
+      const verifiedPairs = [];
       for (let i = 0; i < vecs.length; i++) {
         const vi = vecs[i];
+        const mi = meanRgbs[i];
+        const si = stds[i];
+        const ri = rgbPatches[i];
         const [xi, yi] = coords[i];
         for (let j = i + 1; j < vecs.length; j++) {
-          const dx = xi - coords[j][0];
-          const dy = yi - coords[j][1];
+          let dx = coords[j][0] - xi;
+          let dy = coords[j][1] - yi;
           if (dx * dx + dy * dy < minSepSq) continue;
+
+          const mj = meanRgbs[j];
+          if (
+            Math.max(
+              Math.abs(mi[0] - mj[0]),
+              Math.abs(mi[1] - mj[1]),
+              Math.abs(mi[2] - mj[2])
+            ) > 16
+          ) {
+            continue;
+          }
+          const sj = stds[j];
+          if (Math.abs(si - sj) / (Math.max(si, sj) + 1e-6) > 0.30) continue;
+
           const vj = vecs[j];
           let dot = 0;
           for (let k = 0; k < vi.length; k++) dot += vi[k] * vj[k];
-          if (dot > maxSim) maxSim = dot;
-          if (dot >= 0.90) strongPairs++;
+          if (dot < 0.89) continue;
+
+          const rj = rgbPatches[j];
+          let absDiff = 0;
+          for (let k = 0; k < ri.length; k++) absDiff += Math.abs(ri[k] - rj[k]);
+          if (absDiff / ri.length > 15) continue;
+
+          if (dx < 0 || (dx === 0 && dy < 0)) {
+            dx = -dx;
+            dy = -dy;
+          }
+          const bx = Math.round(dx / 4);
+          const by = Math.round(dy / 4);
+          const key = `${bx},${by}`;
+          shiftBins.set(key, (shiftBins.get(key) || 0) + 1);
+          verifiedPairs.push([bx, by, dot]);
+        }
+      }
+
+      let bestBin = null;
+      let bestCount = 0;
+      for (const key of shiftBins.keys()) {
+        const [bx, by] = key.split(',').map(Number);
+        let cnt = 0;
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            cnt += shiftBins.get(`${bx + ox},${by + oy}`) || 0;
+          }
+        }
+        if (cnt > bestCount) {
+          bestCount = cnt;
+          bestBin = [bx, by];
+        }
+      }
+
+      if (bestCount >= 3 && bestBin) {
+        coherentPairs = bestCount;
+        for (const [pbx, pby, pSim] of verifiedPairs) {
+          if (Math.abs(pbx - bestBin[0]) <= 1 && Math.abs(pby - bestBin[1]) <= 1 && pSim > maxSim) {
+            maxSim = pSim;
+          }
         }
       }
     } catch {
@@ -574,19 +842,20 @@ export function estimateClientForgerySubtype(imgEl, specimen) {
     };
   }
 
-  if (maxSim >= 0.90 && strongPairs >= 2) {
+  if (maxSim >= 0.89 && coherentPairs >= 3) {
     return {
       type: 'Copy-Move',
       confidencePct: Math.min(92, Math.max(62, Math.round(58 + (maxSim - 0.85) * 180))),
-      reason: `High intra-image patch correlation (${Math.round(maxSim * 100)}% peak ZNCC across ${strongPairs} separated block pairs) points to same-image cloning.`,
+      reason: `Detected coherent intra-image RGB patch duplication (${Math.round(maxSim * 100)}% ZNCC across ${coherentPairs} offset-aligned block pairs), pointing to same-image cloning.`,
       source: 'client_heuristic',
     };
   }
 
+  const spliceConf = Math.min(92, Math.max(66, Math.round(66 + illumDiv * 22)));
   return {
     type: 'Splicing',
-    confidencePct: 72,
-    reason: `ELA residual contrast with low distant patch duplication (${Math.round(maxSim * 100)}% ZNCC) points toward external-source splicing.`,
+    confidencePct: spliceConf,
+    reason: `Cross-region compression and color-temperature divergence (${Math.round(illumDiv * 100)}%) without coherent intra-image clones (${coherentPairs} aligned pairs) points toward external-source splicing.`,
     source: 'client_heuristic',
   };
 }

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { 
   UploadCloud, 
   FileImage, 
@@ -23,7 +23,9 @@ const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export default function AnalyzePage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const fileInputRef = useRef(null);
+  const uploadSectionRef = useRef(null);
 
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
@@ -58,6 +60,23 @@ export default function AnalyzePage() {
       }
     };
   }, [previewUrl]);
+
+  // Reset and scroll straight to the "Drop your image here" section when arriving from Results
+  useEffect(() => {
+    if (location.state?.reset) {
+      setFile(null);
+      setPreviewUrl(null);
+      setSelectedSampleId(null);
+      setDimensions(null);
+      setErrorMessage('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+    if (location.state?.focusUpload && uploadSectionRef.current) {
+      uploadSectionRef.current.scrollIntoView({ behavior: 'auto', block: 'center' });
+    } else {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+  }, [location.state]);
 
   const validateAndProcessFile = (selectedFile) => {
     setErrorMessage('');
@@ -343,7 +362,11 @@ export default function AnalyzePage() {
         {/* Main Two-Column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start mb-10">
           {/* LEFT SECTION – IMAGE UPLOAD */}
-          <div className="lg:col-span-7 bg-[#FFFFFF] rounded-2xl border border-[#E5E7E3] p-6 sm:p-8 shadow-xs">
+          <div
+            id="upload-dropzone"
+            ref={uploadSectionRef}
+            className="lg:col-span-7 bg-[#FFFFFF] rounded-2xl border border-[#E5E7E3] p-6 sm:p-8 shadow-xs"
+          >
             <div className="flex items-center justify-between pb-4 border-b border-[#E5E7E3] mb-6">
               <span className="text-xs font-mono uppercase tracking-wider text-[#58615A]">
                 SPECIMEN ACQUISITION
