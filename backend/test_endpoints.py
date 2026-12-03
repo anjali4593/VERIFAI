@@ -35,6 +35,10 @@ async def test_all_endpoints():
     res = await main.run_predict(upload)
     print("Normal image result:", res)
     assert "label" in res and "confidence" in res
+    assert isinstance(res.get("suspicious_regions"), list)
+    if res["label"] == "authentic":
+        assert res["suspicious_regions"] == [], "Authentic image must not return suspicious regions"
+    assert res.get("localization", {}).get("is_estimated") is True
 
     print("\n--- 3. Testing POST /predict with edited PNG image ---")
     img = Image.new("RGB", (250, 250), color=(200, 50, 100))
@@ -91,6 +95,23 @@ async def test_all_endpoints():
         print("FAILED: Did not raise exception on bad mime type")
     except HTTPException as e:
         print(f"PASS: Caught clean HTTPException {e.status_code}: {e.detail}")
+
+    print("\n--- 9. Testing POST /predict forged-region localization on spliced specimen ---")
+    spliced_path = CURRENT_DIR / "test_spliced.jpg"
+    if spliced_path.exists():
+        spliced_buf = io.BytesIO(spliced_path.read_bytes())
+        upload = UploadFile(file=spliced_buf, filename="test_spliced.jpg", headers=Headers({"content-type": "image/jpeg"}))
+        res = await main.run_predict(upload)
+        print("Spliced image localization result:", res.get("label"), res.get("suspicious_regions"))
+        assert "suspicious_regions" in res
+        if res["label"] == "forged":
+            assert len(res["suspicious_regions"]) >= 1
+            for reg in res["suspicious_regions"]:
+                assert 0.0 <= reg["x"] <= 1.0 and 0.0 <= reg["y"] <= 1.0
+                assert 0.0 < reg["width"] <= 1.0 and 0.0 < reg["height"] <= 1.0
+                assert 0.0 <= reg["score"] <= 1.0
+        else:
+            assert res["suspicious_regions"] == []
 
     print("\n=== ALL TEST CASES PASSED WITH 100% CLEAN RESULTS! ===")
 

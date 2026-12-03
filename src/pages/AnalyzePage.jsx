@@ -168,7 +168,10 @@ export default function AnalyzePage() {
       lastModified: file.lastModified ? new Date(file.lastModified).toISOString() : new Date().toISOString(),
       previewUrl: previewUrl,
       verdict: file.verdict || 'authentic',
+      sampleId: selectedSampleId,
       isLive: false,
+      suspicious_regions: [],
+      localization: null,
     };
 
     // If an actual user image file was uploaded, attempt to connect to FastAPI /predict
@@ -225,6 +228,12 @@ export default function AnalyzePage() {
           if (data.image_score !== undefined) {
             basePayload.image_score = data.image_score;
           }
+          if (Array.isArray(data.suspicious_regions)) {
+            basePayload.suspicious_regions = isForged ? data.suspicious_regions : [];
+          }
+          if (data.localization) {
+            basePayload.localization = data.localization;
+          }
         }
       } catch {
         // Fallback to client simulation if FastAPI backend is not running
@@ -241,9 +250,12 @@ export default function AnalyzePage() {
         size: basePayload.size,
         dimensions: basePayload.dimensions,
         type: basePayload.type,
+        sampleId: basePayload.sampleId,
         isLive: basePayload.isLive,
         verdict: basePayload.verdict,
         probabilities: basePayload.probabilities,
+        suspicious_regions: basePayload.suspicious_regions,
+        localization: basePayload.localization,
       }));
     } catch {
       // Ignore storage errors if quota is exceeded

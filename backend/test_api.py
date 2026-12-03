@@ -35,7 +35,11 @@ def run_tests():
     res = client.post("/predict", files={"file": ("normal.jpg", img_data, "image/jpeg")})
     print("Normal photo status:", res.status_code, "response:", res.json())
     assert res.status_code == 200
-    assert "label" in res.json() and "confidence" in res.json()
+    payload = res.json()
+    assert "label" in payload and "confidence" in payload
+    assert isinstance(payload.get("suspicious_regions"), list)
+    if payload["label"] == "authentic":
+        assert payload["suspicious_regions"] == []
 
     print("\n--- 3. Testing POST /predict with edited/PNG image ---")
     img_data = create_sample_image("edited.png", (300, 300), (50, 150, 250), format="PNG")

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useLocation, Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Layers,
   Eye,
+  EyeOff,
   Sliders,
   AlertTriangle,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import { normalizeRegions, computeClientElaLocalization } from '../utils/elaLocalization';
 
 // ---------------------------------------------------------------------------
 // computeDynamicScore — deterministic per-image hash → realistic % scores.
@@ -152,15 +154,66 @@ export default function ResultsPage() {
   const activeConfidenceScore = isManipulated ? effectiveForgedScore : effectiveAuthScore;
 
   const [viewMode, setViewMode] = useState('overlay'); // 'overlay' | 'ela' | 'heatmap' | 'original'
-  const [overlayOpacity, setOverlayOpacity] = useState(75);
+  const [overlayOpacity, setOverlayOpacity] = useState(80);
   const [heatmapAlpha, setHeatmapAlpha] = useState(60);
   const [elaReady, setElaReady] = useState(false);
+  const [showRegions, setShowRegions] = useState(true);
+  const [activeRegionId, setActiveRegionId] = useState(null);
+  const [clientRegions, setClientRegions] = useState([]);
+  const [renderedRect, setRenderedRect] = useState(null);
   const reportRefId = useMemo(() => Math.floor(Math.random() * 90000 + 10000), []);
 
-  // Refs: imgRef → the display <img> we reuse for canvas drawing
+  // Refs: viewportRef → inspection frame, imgRef → display <img> reused for canvas/alignment
+  const viewportRef = useRef(null);
   const imgRef = useRef(null);
   const canvasRef = useRef(null);
   const heatCanvasRef = useRef(null);
+
+  // Normalized regions from backend /predict response (if present)
+  const backendRegions = useMemo(
+    () => normalizeRegions(specimen?.suspicious_regions || specimen?.prediction?.suspicious_regions || []),
+    [specimen]
+  );
+
+  // Forged-only region highlighting invariant: never show markers when classified as Authentic
+  const activeRegions = useMemo(() => {
+    if (!isManipulated) return [];
+    return backendRegions.length > 0 ? backendRegions : clientRegions;
+  }, [isManipulated, backendRegions, clientRegions]);
+
+  const localizationSource = useMemo(() => {
+    if (!isManipulated || activeRegions.length === 0) return null;
+    if (backendRegions.length > 0) return 'backend';
+    return activeRegions[0]?.source === 'ela_spatial_sample' ? 'sample' : 'client';
+  }, [isManipulated, activeRegions, backendRegions]);
+
+  // Compute exact rendered image rectangle inside the object-contain container
+  const updateRenderedRect = useCallback(() => {
+    const vp = viewportRef.current;
+    const img = imgRef.current;
+    if (!vp || !img) return;
+    const cw = vp.clientWidth;
+    const ch = vp.clientHeight;
+    const nw = img.naturalWidth || img.width || 0;
+    const nh = img.naturalHeight || img.height || 0;
+    if (!cw || !ch || !nw || !nh) return;
+
+    const imgRatio = nw / nh;
+    const boxRatio = cw / ch;
+    let rw, rh, rx, ry;
+    if (imgRatio > boxRatio) {
+      rw = cw;
+      rh = cw / imgRatio;
+      rx = 0;
+      ry = (ch - rh) / 2;
+    } else {
+      rh = ch;
+      rw = ch * imgRatio;
+      rx = (cw - rw) / 2;
+      ry = 0;
+    }
+    setRenderedRect({ left: rx, top: ry, width: rw, height: rh });
+  }, []);
 
   // ---------------------------------------------------------------------------
   // ELA heatmap — drawn from the already-loaded <img> DOM element (imgRef).
@@ -268,20 +321,42 @@ export default function ResultsPage() {
     setElaReady(true);
   };
 
-  // Trigger ELA once the display image has loaded
+  // Trigger ELA & spatial localization once the display image has loaded
+  const runImageAnalysisVisuals = useCallback(async (imgEl) => {
+    if (!imgEl) return;
+    updateRenderedRect();
+    drawELA(imgEl);
+    if (backendRegions.length === 0) {
+      const { regions } = await computeClientElaLocalization(imgEl, specimen);
+      setClientRegions(regions);
+    }
+  }, [backendRegions.length, specimen, updateRenderedRect]);
+
   const handleImgLoad = (e) => {
     setElaReady(false);
-    drawELA(e.currentTarget);
+    runImageAnalysisVisuals(e.currentTarget);
   };
 
-  // Ensure ELA is drawn immediately if the image element is already cached/complete
+  // Ensure ELA, client fallback regions, and alignment box run if cached & on resize
   useEffect(() => {
     if (!specimen?.previewUrl) return;
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
-      drawELA(img);
+      runImageAnalysisVisuals(img);
     }
-  }, [specimen?.previewUrl]);
+  }, [specimen?.previewUrl, runImageAnalysisVisuals]);
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => updateRenderedRect());
+      ro.observe(vp);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateRenderedRect);
+    return () => window.removeEventListener('resize', updateRenderedRect);
+  }, [updateRenderedRect]);
 
   // Download functional text report
   const handleDownloadReport = () => {
@@ -323,7 +398,10 @@ high-frequency ELA residuals and can cause false positives on authentic photos. 
 VISUAL LOCALIZATION & ARCHITECTURAL DISCLOSURE:
 - Analysis Mode: Image-level classification rather than dense pixel-mask segmentation.
 - ELA Map & Activation Heatmaps: Highlight localized high-frequency compression residuals.
-- UI Tamper Bounding-Box: Illustrative demonstration overlay to assist reviewer orientation.
+- Suspected Region Markers: ${isManipulated && activeRegions.length > 0
+  ? `${activeRegions.length} localized ELA anomaly region(s) flagged (${localizationSource === 'backend' ? 'Backend ELA Spatial Grid' : 'Client ELA Fallback'}):\n${activeRegions.map((r, i) => `  * Zone #0${i + 1} (${r.label}): x=${Math.round(r.x * 100)}%, y=${Math.round(r.y * 100)}%, w=${Math.round(r.width * 100)}%, h=${Math.round(r.height * 100)}% | Anomaly Score=${r.scorePct}%`).join('\n')}`
+  : 'None flagged (specimen classified as Likely Authentic or no localized residual cluster detected).'}
+- Disclaimer: Highlighted zones reflect compression-residual concentrations (estimation, not a pixel-exact ground-truth mask).
 
 FORENSIC INDICATOR BREAKDOWN:
 1. Error Level Analysis (ELA) : ${isManipulated ? 'High-frequency compression gradient divergence flagged (Q=90, scale=15).' : 'Homogeneous error-level distribution across all 8x8 DCT blocks.'}
@@ -610,57 +688,84 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
                 VISUAL FORENSIC INSPECTOR
               </span>
               <h3 className="font-serif text-xl sm:text-2xl font-bold text-[#202622]">
-                Artifact Mapping & Localization Inspection
+                Artifact Mapping &amp; Localization Inspection
               </h3>
             </div>
 
-            {/* View Mode Tabs */}
-            <div className="flex items-center gap-1.5 bg-[#F7F7F2] p-1 rounded-lg border border-[#E5E7E3] flex-wrap">
-              <button
-                type="button"
-                onClick={() => setViewMode('overlay')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'overlay'
-                    ? 'bg-[#47765B] text-[#FFFFFF] shadow-xs'
-                    : 'text-[#58615A] hover:text-[#202622]'
-                  }`}
-              >
-                Tamper Overlay
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('ela')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'ela'
-                    ? 'bg-[#47765B] text-[#FFFFFF] shadow-xs'
-                    : 'text-[#58615A] hover:text-[#202622]'
-                  }`}
-              >
-                ELA Visual Map
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('heatmap')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'heatmap'
-                    ? 'bg-[#47765B] text-[#FFFFFF] shadow-xs'
-                    : 'text-[#58615A] hover:text-[#202622]'
-                  }`}
-              >
-                Activation Heatmap
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('original')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'original'
-                    ? 'bg-[#FFFFFF] text-[#202622] shadow-xs border border-[#E5E7E3]'
-                    : 'text-[#58615A] hover:text-[#202622]'
-                  }`}
-              >
-                Raw Specimen
-              </button>
+            {/* View Mode Tabs + Forged-Only Region Marker Toggle */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {isManipulated ? (
+                <button
+                  type="button"
+                  onClick={() => setShowRegions((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium border transition-colors cursor-pointer ${showRegions
+                      ? 'bg-amber-50 text-amber-900 border-amber-300 shadow-xs'
+                      : 'bg-[#F7F7F2] text-[#58615A] border-[#E5E7E3] hover:text-[#202622]'
+                    }`}
+                  title="Toggle suspected forged region bounding boxes"
+                >
+                  {showRegions ? <Eye className="w-3.5 h-3.5 text-amber-700" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  <span>{showRegions ? 'Regions: Visible' : 'Regions: Hidden'}</span>
+                  {activeRegions.length > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-amber-200/70 text-amber-950 font-bold text-[10px]">
+                      {activeRegions.length}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono bg-[#E7EEE7]/60 text-[#47765B] border border-[#47765B]/20">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>0 Suspicious Regions</span>
+                </span>
+              )}
+
+              <div className="flex items-center gap-1.5 bg-[#F7F7F2] p-1 rounded-lg border border-[#E5E7E3] flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('overlay')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'overlay'
+                      ? 'bg-[#47765B] text-[#FFFFFF] shadow-xs'
+                      : 'text-[#58615A] hover:text-[#202622]'
+                    }`}
+                >
+                  Tamper Overlay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('ela')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'ela'
+                      ? 'bg-[#47765B] text-[#FFFFFF] shadow-xs'
+                      : 'text-[#58615A] hover:text-[#202622]'
+                    }`}
+                >
+                  ELA Visual Map
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('heatmap')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'heatmap'
+                      ? 'bg-[#47765B] text-[#FFFFFF] shadow-xs'
+                      : 'text-[#58615A] hover:text-[#202622]'
+                    }`}
+                >
+                  Activation Heatmap
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('original')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${viewMode === 'original'
+                      ? 'bg-[#FFFFFF] text-[#202622] shadow-xs border border-[#E5E7E3]'
+                      : 'text-[#58615A] hover:text-[#202622]'
+                    }`}
+                >
+                  Raw Specimen
+                </button>
+              </div>
             </div>
           </div>
 
           {/* Interactive Inspection Canvas Frame — fixed height, all layers stacked absolutely */}
-          <div className="relative rounded-xl border border-[#E5E7E3] overflow-hidden bg-[#111]" style={{ height: '460px' }}>
+          <div ref={viewportRef} className="relative rounded-xl border border-[#E5E7E3] overflow-hidden bg-[#111]" style={{ height: '460px' }}>
 
             {/* Background grid — only shown when no image layer is active */}
             <div
@@ -769,32 +874,69 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
               </div>
             )}
 
-            {/* ── LAYER: Tamper bounding-box overlay — Tamper Overlay mode only ── */}
-            {viewMode === 'overlay' && isManipulated && (
+            {/* ── LAYER: Forged-only spatial ELA anomaly bounding boxes (aligned to rendered image) ── */}
+            {isManipulated && showRegions && viewMode !== 'original' && activeRegions.length > 0 && renderedRect && (
               <div
-                className="absolute z-20 w-44 sm:w-56 h-32 sm:h-40 border-2 border-dashed border-[#47765B] bg-[#47765B]/20 rounded-lg pointer-events-none flex flex-col justify-between p-3"
-                style={{ top: '32%', left: '50%', transform: 'translate(-50%, -50%)', opacity: overlayOpacity / 100 }}
+                className="absolute z-20 pointer-events-none"
+                style={{
+                  left: `${renderedRect.left}px`,
+                  top: `${renderedRect.top}px`,
+                  width: `${renderedRect.width}px`,
+                  height: `${renderedRect.height}px`,
+                  opacity: viewMode === 'overlay' ? overlayOpacity / 100 : 0.92,
+                }}
               >
-                <span className="absolute -top-1.5 -left-1.5 w-3 h-3 border-t-2 border-l-2 border-[#47765B]" />
-                <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 border-b-2 border-r-2 border-[#47765B]" />
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold text-[#FFFFFF] bg-[#47765B] px-2 py-0.5 rounded shadow-xs">ANOMALY ZONE #01</span>
-                  <span className="text-[10px] font-mono text-[#202622] bg-[#FFFFFF] px-1.5 py-0.5 rounded font-bold">+88% ERR</span>
-                </div>
-                <div className="text-center bg-[#FFFFFF]/90 p-1 rounded border border-[#47765B]/30">
-                  <span className="text-[10px] font-mono font-bold text-[#202622] block">Resampling Discontinuity</span>
-                  <span className="text-[9px] font-mono text-[#58615A]">Illustrative Demo Overlay</span>
-                </div>
-                <div className="flex justify-between text-[9px] font-mono text-[#202622] font-semibold bg-[#FFFFFF]/70 px-1 rounded">
-                  <span>LOC: [X: 382, Y: 219]</span><span>ELA: 34.2 dB</span>
-                </div>
+                {activeRegions.map((region, idx) => {
+                  const isFocused = activeRegionId === region.id;
+                  return (
+                    <div
+                      key={region.id}
+                      onMouseEnter={() => setActiveRegionId(region.id)}
+                      onMouseLeave={() => setActiveRegionId(null)}
+                      onClick={() => setActiveRegionId((prev) => (prev === region.id ? null : region.id))}
+                      className={`absolute rounded-md pointer-events-auto cursor-pointer transition-all duration-150 ${isFocused
+                          ? 'border-2 border-amber-300 bg-amber-500/25 ring-2 ring-amber-400/50 shadow-md'
+                          : 'border-2 border-amber-400/95 bg-amber-500/15 hover:bg-amber-500/20'
+                        }`}
+                      style={{
+                        left: `${region.x * 100}%`,
+                        top: `${region.y * 100}%`,
+                        width: `${region.width * 100}%`,
+                        height: `${region.height * 100}%`,
+                      }}
+                      title={`${region.label} (${region.scorePct}% ELA residual anomaly)`}
+                    >
+                      {/* Tactical corner brackets */}
+                      <span className="absolute -top-0.5 -left-0.5 w-2.5 h-2.5 border-t-2 border-l-2 border-amber-200" />
+                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 border-t-2 border-r-2 border-amber-200" />
+                      <span className="absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 border-b-2 border-l-2 border-amber-200" />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 border-b-2 border-r-2 border-amber-200" />
+
+                      {/* Compact callout tag */}
+                      <div className="absolute top-1 left-1 flex items-center gap-1 max-w-[calc(100%-8px)]">
+                        <span className="text-[10px] font-mono font-bold text-[#202622] bg-amber-300/95 px-1.5 py-0.5 rounded shadow-xs truncate">
+                          ZONE #{String(idx + 1).padStart(2, '0')} · {region.scorePct}%
+                        </span>
+                      </div>
+
+                      {/* Secondary region type callout shown when focused or tall enough */}
+                      {(isFocused || region.height >= 0.16) && (
+                        <div className="absolute bottom-1 right-1 max-w-[calc(100%-8px)]">
+                          <span className="text-[9px] font-mono text-amber-50 bg-[#202622]/85 px-1.5 py-0.5 rounded border border-amber-400/40 truncate block">
+                            {region.label}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
             {/* Top-left mode badge */}
             <div className="absolute top-4 left-4 pointer-events-none z-30">
               <span className="bg-[#FFFFFF]/95 text-[#202622] text-[10px] font-mono px-3 py-1 rounded-md border border-[#E5E7E3] shadow-xs">
-                MODE: {viewMode === 'ela' ? 'ELA VISUAL MAP (Q=90, ×15)' : viewMode === 'heatmap' ? 'ACTIVATION HEATMAP (JET)' : viewMode === 'overlay' ? 'TAMPER OVERLAY (DEMO)' : 'RAW SPECIMEN'}
+                MODE: {viewMode === 'ela' ? 'ELA VISUAL MAP (Q=90, ×15)' : viewMode === 'heatmap' ? 'ACTIVATION HEATMAP (JET)' : viewMode === 'overlay' ? (isManipulated ? 'TAMPER LOCALIZATION (ELA)' : 'SPECIMEN OVERLAY (CLEAN)') : 'RAW SPECIMEN'}
               </span>
             </div>
 
@@ -807,10 +949,85 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
                     ? 'SPECTRAL ACTIVATION OVERLAY'
                     : viewMode === 'original'
                       ? 'RAW SPECIMEN — UNMODIFIED'
-                      : (isManipulated ? 'DEMO OVERLAY: ANOMALY FLAGGED' : 'DEMO OVERLAY: NO ANOMALY')}
+                      : !isManipulated
+                        ? 'AUTHENTIC: NO REGIONS FLAGGED'
+                        : activeRegions.length > 0
+                          ? (showRegions ? `ELA LOCALIZATION: ${activeRegions.length} ZONE${activeRegions.length > 1 ? 'S' : ''} MARKED` : 'REGION MARKERS HIDDEN')
+                          : 'FORGED: GLOBAL ELA VARIANCE'}
               </span>
             </div>
           </div>
+
+          {/* Suspected Forged Region Callouts & Honest Disclaimer */}
+          {isManipulated ? (
+            <div className="mt-4 p-4 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-mono font-bold text-amber-950">
+                  <Crosshair className="w-4 h-4 text-amber-700" />
+                  <span>
+                    SUSPECTED EDITED REGION{activeRegions.length === 1 ? '' : 'S'} ({activeRegions.length})
+                  </span>
+                </div>
+                {localizationSource && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white text-amber-900 border border-amber-200">
+                    {localizationSource === 'backend'
+                      ? 'SOURCE: BACKEND ELA SPATIAL GRID'
+                      : localizationSource === 'sample'
+                        ? 'SOURCE: SPECIMEN REFERENCE ANNOTATION'
+                        : 'SOURCE: CLIENT ELA FALLBACK (Q=90, ×15)'}
+                  </span>
+                )}
+              </div>
+
+              {activeRegions.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {activeRegions.map((region, idx) => {
+                    const isFocused = activeRegionId === region.id;
+                    return (
+                      <button
+                        key={region.id}
+                        type="button"
+                        onClick={() => {
+                          if (!showRegions) setShowRegions(true);
+                          setActiveRegionId((prev) => (prev === region.id ? null : region.id));
+                        }}
+                        onMouseEnter={() => setActiveRegionId(region.id)}
+                        onMouseLeave={() => setActiveRegionId(null)}
+                        className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${isFocused
+                            ? 'bg-amber-100/80 border-amber-400'
+                            : 'bg-white border-amber-200/70 hover:border-amber-300'
+                          }`}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-mono font-bold text-amber-950 mb-0.5">
+                          <span>Zone #{String(idx + 1).padStart(2, '0')}</span>
+                          <span className="text-amber-800">{region.scorePct}% residual</span>
+                        </div>
+                        <div className="text-[11px] text-[#202622] font-medium truncate">{region.label}</div>
+                        <div className="text-[10px] font-mono text-[#58615A] mt-0.5">
+                          Box: [{Math.round(region.x * 100)}%, {Math.round(region.y * 100)}%] · {Math.round(region.width * 100)}%×{Math.round(region.height * 100)}%
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-xs font-mono text-amber-900 bg-white/80 px-3 py-2 rounded border border-amber-200/60">
+                  No isolated focal cluster stood above background variance; compression elevation appears distributed across the frame.
+                </div>
+              )}
+
+              <p className="text-[11px] text-[#58615A] leading-relaxed">
+                <strong className="text-amber-950">Localization Note:</strong> Highlighted bounding boxes mark spatial concentrations of Error Level Analysis (Q=90, ×15) compression residuals. This is a forensic estimation to assist review, <strong>not a pixel-exact ground-truth mask</strong>.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-4 p-3.5 rounded-xl bg-[#E7EEE7]/40 border border-[#47765B]/20 text-[11px] font-mono text-[#47765B] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>
+                Forged-region markers disabled: specimen is classified as <strong>Likely Authentic</strong> with no localized tamper zones flagged.
+              </span>
+            </div>
+          )}
 
           {/* ELA heatmap colour legend */}
           {viewMode === 'ela' && elaReady && (
@@ -871,23 +1088,27 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
           {/* Overlay Opacity Controls */}
           {viewMode === 'overlay' && (
             <div className="mt-4 pt-4 border-t border-[#E5E7E3] flex flex-wrap items-center justify-between gap-4 text-xs font-mono text-[#58615A]">
-              <div className="flex items-center gap-3">
-                <Sliders className="w-4 h-4 text-[#47765B]" />
-                <span>Overlay Opacity:</span>
-                <input
-                  type="range"
-                  min="20"
-                  max="100"
-                  value={overlayOpacity}
-                  onChange={(e) => setOverlayOpacity(Number(e.target.value))}
-                  className="w-32 accent-[#47765B] cursor-pointer"
-                />
-                <span className="font-semibold text-[#202622]">{overlayOpacity}%</span>
-              </div>
+              {isManipulated && showRegions && activeRegions.length > 0 && (
+                <div className="flex items-center gap-3">
+                  <Sliders className="w-4 h-4 text-[#47765B]" />
+                  <span>Marker Opacity:</span>
+                  <input
+                    type="range"
+                    min="25"
+                    max="100"
+                    value={overlayOpacity}
+                    onChange={(e) => setOverlayOpacity(Number(e.target.value))}
+                    className="w-32 accent-[#47765B] cursor-pointer"
+                  />
+                  <span className="font-semibold text-[#202622]">{overlayOpacity}%</span>
+                </div>
+              )}
               <span className="text-[11px]">
                 {isManipulated
-                  ? "Bounding box marks coordinates where high-frequency compression variance was detected (Illustrative overlay)."
-                  : "Specimen demonstrates uniform pixel density without localized variance."}
+                  ? (activeRegions.length > 0
+                      ? 'Boxes highlight spatial ELA (Q=90, ×15) residual concentrations (estimation, not a pixel-exact ground-truth mask).'
+                      : 'Classifier flagged manipulation; no compact spatial cluster exceeded background threshold.')
+                  : 'Specimen demonstrates uniform compression baselines without localized tamper zones.'}
               </span>
             </div>
           )}

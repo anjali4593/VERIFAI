@@ -2,6 +2,7 @@ import io
 import logging
 import os
 import sys
+from collections import deque
 
 import numpy as np  # type: ignore
 import timm  # type: ignore
@@ -70,6 +71,206 @@ def ela_image(img: Image.Image, q: int = 90, scale: int = 15) -> Image.Image:
     arr = np.asarray(diff).astype(np.float32) * scale
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
+def _compute_ela_grid(ela: Image.Image) -> tuple[np.ndarray, int, int]:
+    """Compute a normalized spatial residual energy grid from an ELA image."""
+    arr = np.asarray(ela, dtype=np.float32) / 255.0
+    energy = 0.65 * np.mean(arr, axis=2) + 0.35 * np.max(arr, axis=2) if arr.ndim == 3 else arr
+    h, w = energy.shape
+    if h < 8 or w < 8:
+        return energy, h, w
+
+    gh = min(20, max(4, h // 12))
+    gw = min(20, max(4, w // 12))
+    row_edges = np.linspace(0, h, gh + 1, dtype=int)
+    col_edges = np.linspace(0, w, gw + 1, dtype=int)
+
+    grid = np.zeros((gh, gw), dtype=np.float32)
+    for r in range(gh):
+        r0, r1 = int(row_edges[r]), int(row_edges[r + 1])
+        for c in range(gw):
+            c0, c1 = int(col_edges[c]), int(col_edges[c + 1])
+            patch = energy[r0:r1, c0:c1]
+            if patch.size > 0:
+                grid[r, c] = 0.6 * float(np.mean(patch)) + 0.4 * float(np.percentile(patch, 92))
+    return grid, gh, gw
+
+
+def _boxes_overlap_too_much(a: dict, b: dict) -> bool:
+    """Return True if boxes have high IoU or one is largely contained inside the other."""
+    ix1 = max(a["x"], b["x"])
+    iy1 = max(a["y"], b["y"])
+    ix2 = min(a["x"] + a["width"], b["x"] + b["width"])
+    iy2 = min(a["y"] + a["height"], b["y"] + b["height"])
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    if inter <= 0.0:
+        return False
+    area_a = a["width"] * a["height"]
+    area_b = b["width"] * b["height"]
+    union = area_a + area_b - inter
+    iou = inter / union if union > 0.0 else 0.0
+    containment = inter / min(area_a, area_b) if min(area_a, area_b) > 0.0 else 0.0
+    return iou > 0.35 or containment > 0.65
+
+
+def _connected_components(mask: np.ndarray) -> list[list[tuple[int, int]]]:
+    """Find 8-connected components in a boolean 2D grid."""
+    gh, gw = mask.shape
+    visited = np.zeros_like(mask, dtype=bool)
+    components: list[list[tuple[int, int]]] = []
+    neighbors = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+
+    for r in range(gh):
+        for c in range(gw):
+            if not mask[r, c] or visited[r, c]:
+                continue
+            comp: list[tuple[int, int]] = []
+            queue: deque[tuple[int, int]] = deque([(r, c)])
+            visited[r, c] = True
+            while queue:
+                cr, cc = queue.popleft()
+                comp.append((cr, cc))
+                for dr, dc in neighbors:
+                    nr, nc = cr + dr, cc + dc
+                    if 0 <= nr < gh and 0 <= nc < gw and mask[nr, nc] and not visited[nr, nc]:
+                        visited[nr, nc] = True
+                        queue.append((nr, nc))
+            components.append(comp)
+    return components
+
+
+def _peak_window_box(grid: np.ndarray, excess: np.ndarray, baseline: float, max_excess: float, win: int = 3) -> dict:
+    """Locate the highest-residual sliding window as a fallback concentrated zone."""
+    gh, gw = grid.shape
+    wh = min(win, gh)
+    ww = min(win, gw)
+    best_sum = -1.0
+    best_r, best_c = 0, 0
+    for r in range(gh - wh + 1):
+        for c in range(gw - ww + 1):
+            val = float(np.mean(excess[r:r + wh, c:c + ww]))
+            if val > best_sum:
+                best_sum = val
+                best_r, best_c = r, c
+
+    x = max(0.0, round(best_c / gw - 0.012, 4))
+    y = max(0.0, round(best_r / gh - 0.012, 4))
+    x2 = min(1.0, round((best_c + ww) / gw + 0.012, 4))
+    y2 = min(1.0, round((best_r + wh) / gh + 0.012, 4))
+    patch_ex = excess[best_r:best_r + wh, best_c:best_c + ww]
+    peak_rel = float(np.max(patch_ex)) / max_excess if max_excess > 0 else 0.5
+    contrast = min(1.0, float(np.mean(patch_ex)) / max(0.08, baseline + 0.08))
+    score = round(float(np.clip(0.55 * peak_rel + 0.45 * contrast, 0.35, 0.99)), 4)
+
+    return {
+        "id": "zone-1",
+        "x": x,
+        "y": y,
+        "width": round(max(0.06, x2 - x), 4),
+        "height": round(max(0.06, y2 - y), 4),
+        "score": score,
+        "ela_residual": round(float(np.mean(grid[best_r:best_r + wh, best_c:best_c + ww])) * 255.0, 1),
+        "label": "Peak ELA Residual Zone",
+        "source": "ela_spatial_backend",
+    }
+
+
+def extract_ela_anomaly_regions(ela: Image.Image, max_regions: int = 3) -> tuple[list[dict], dict]:
+    """
+    Extract normalized spatial ELA anomaly bounding boxes from an ELA (Q=90, scale=15) image.
+    Returns (regions, metadata) with boxes normalized to [0, 1] image coordinates.
+    """
+    grid, gh, gw = _compute_ela_grid(ela)
+    if gh < 4 or gw < 4:
+        return [], {"grid_size": [gh, gw], "baseline": 0.0, "max_excess": 0.0}
+
+    baseline = float(np.median(grid))
+    mad = float(np.median(np.abs(grid - baseline)))
+    robust_std = max(float(np.std(grid)), 1.4826 * mad)
+    excess = np.maximum(0.0, grid - baseline)
+    max_excess = float(np.max(excess))
+    meta = {
+        "grid_size": [gh, gw],
+        "baseline": round(baseline, 4),
+        "max_excess": round(max_excess, 4),
+    }
+
+    if max_excess < 0.012:
+        return [], meta
+
+    rel = excess / max_excess
+    mask = (rel >= 0.45) & (excess >= max(0.018, 1.15 * robust_std))
+    if not np.any(mask):
+        mask = rel >= 0.62
+
+    candidates: list[tuple[float, dict]] = []
+    for comp in _connected_components(mask):
+        rows = [pt[0] for pt in comp]
+        cols = [pt[1] for pt in comp]
+        r_min, r_max = min(rows), max(rows)
+        c_min, c_max = min(cols), max(cols)
+        box_area_frac = ((r_max - r_min + 1) * (c_max - c_min + 1)) / float(gh * gw)
+
+        # Prevent oversized full-frame boxes by narrowing to the high-energy core
+        if box_area_frac > 0.55:
+            core = [pt for pt in comp if rel[pt[0], pt[1]] >= 0.72]
+            if core:
+                rows = [pt[0] for pt in core]
+                cols = [pt[1] for pt in core]
+                r_min, r_max = min(rows), max(rows)
+                c_min, c_max = min(cols), max(cols)
+                comp = core
+                box_area_frac = ((r_max - r_min + 1) * (c_max - c_min + 1)) / float(gh * gw)
+
+        if box_area_frac > 0.6:
+            continue
+
+        x = max(0.0, round(c_min / gw - 0.012, 4))
+        y = max(0.0, round(r_min / gh - 0.012, 4))
+        x2 = min(1.0, round((c_max + 1) / gw + 0.012, 4))
+        y2 = min(1.0, round((r_max + 1) / gh + 0.012, 4))
+        width = round(max(0.05, x2 - x), 4)
+        height = round(max(0.05, y2 - y), 4)
+
+        comp_excess = np.array([excess[r, c] for r, c in comp], dtype=np.float32)
+        comp_grid = np.array([grid[r, c] for r, c in comp], dtype=np.float32)
+        peak_rel = float(np.max(comp_excess)) / max_excess
+        contrast = min(1.0, float(np.mean(comp_excess)) / max(0.08, baseline + 0.08))
+        score = round(float(np.clip(0.55 * peak_rel + 0.45 * contrast, 0.35, 0.99)), 4)
+        rank_weight = score * (0.7 + 0.3 * min(1.0, (len(comp) / float(gh * gw)) * 6.0))
+
+        candidates.append((rank_weight, {
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+            "score": score,
+            "ela_residual": round(float(np.mean(comp_grid)) * 255.0, 1),
+            "label": "High ELA Residual Cluster",
+            "source": "ela_spatial_backend",
+        }))
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    selected: list[dict] = []
+    for _, box in candidates:
+        if any(_boxes_overlap_too_much(box, existing) for existing in selected):
+            continue
+        selected.append(box)
+        if len(selected) >= max_regions:
+            break
+
+    if not selected and max_excess >= 0.005:
+        selected = [_peak_window_box(grid, excess, baseline, max_excess)]
+
+    for idx, region in enumerate(selected):
+        region["id"] = f"zone-{idx + 1}"
+        if idx == 0 and region["label"] == "High ELA Residual Cluster":
+            region["label"] = "Primary ELA Anomaly"
+        elif idx > 0:
+            region["label"] = "Secondary ELA Residual"
+
+    return selected, meta
+
+
 def predict(image_path: str, debug: bool = True) -> dict:
     """
     Run inference on an image path.
@@ -80,28 +281,34 @@ def predict(image_path: str, debug: bool = True) -> dict:
     ela = ela_image(img)
     tensor: torch.Tensor = TF(ela)  # type: ignore[assignment]
     x = torch.unsqueeze(tensor, 0).to(DEV)
-    
+
     with torch.no_grad():
         logits = MODEL(x)
         prob = torch.softmax(logits, 1)[0].cpu().tolist()
-    
+
     # Class 0: authentic, Class 1: forged
     p_auth = float(prob[0])
     p_forged = float(prob[1])
     is_forged = p_forged > p_auth
-    
+
     label = "forged" if is_forged else "authentic"
     verdict = "Likely Forged" if is_forged else "Likely Authentic"
     confidence = round(max(p_auth, p_forged), 4)
-    
+
+    # Compute spatial ELA anomaly boxes ONLY when classified as forged
+    suspicious_regions: list[dict] = []
+    loc_meta: dict = {"grid_size": [0, 0], "baseline": 0.0, "max_excess": 0.0}
+    if is_forged:
+        suspicious_regions, loc_meta = extract_ela_anomaly_regions(ela)
+
     if debug or os.environ.get("VERIFAI_DEBUG") == "1":
         logger.info(
             f"Image: {os.path.basename(image_path)} | "
             f"Logits: [{logits[0][0]:.4f}, {logits[0][1]:.4f}] | "
             f"Probabilities -> Class 0 (Authentic): {p_auth:.4f}, Class 1 (Forged): {p_forged:.4f} | "
-            f"Verdict: {verdict} ({confidence*100:.2f}%)"
+            f"Verdict: {verdict} ({confidence*100:.2f}%) | Regions: {len(suspicious_regions)}"
         )
-    
+
     return {
         "label": label,
         "verdict": verdict,
@@ -115,7 +322,19 @@ def predict(image_path: str, debug: bool = True) -> dict:
             "0": "authentic",
             "1": "forged"
         },
-        "image_score": round(p_forged, 4)  # P(forged) as 0..1 anomaly score
+        "image_score": round(p_forged, 4),  # P(forged) as 0..1 anomaly score
+        "suspicious_regions": suspicious_regions,
+        "localization": {
+            "method": "ela_spatial_grid",
+            "ela_params": {"quality": 90, "scale": 15},
+            "is_estimated": True,
+            "region_count": len(suspicious_regions),
+            **loc_meta,
+            "disclaimer": (
+                "ELA region highlights indicate concentrated compression-residual anomalies "
+                "(spatial estimate, not a pixel-exact ground-truth mask)."
+            ),
+        },
     }
 
 if __name__ == "__main__":

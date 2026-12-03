@@ -240,6 +240,8 @@ export default function BatchPage() {
       },
       image_score: item.result?.image_score ?? (pForged / 100),
       prediction: item.result?.prediction || null,
+      suspicious_regions: isForged ? (item.result?.suspicious_regions || []) : [],
+      localization: item.result?.localization || null,
       sha256: item.sha256 || 'N/A',
       latencyMs: item.latencyMs || 0
     };
@@ -253,6 +255,8 @@ export default function BatchPage() {
         isLive: specimenPayload.isLive,
         verdict: specimenPayload.verdict,
         probabilities: specimenPayload.probabilities,
+        suspicious_regions: specimenPayload.suspicious_regions,
+        localization: specimenPayload.localization,
       }));
     } catch {
       // safe fallback
@@ -342,6 +346,8 @@ export default function BatchPage() {
             confidence: confidenceVal,
             probabilities: { forged: pForged, authentic: pAuth },
             image_score: data.image_score !== undefined ? data.image_score : (pForged / 100),
+            suspicious_regions: isForged && Array.isArray(data.suspicious_regions) ? data.suspicious_regions : [],
+            localization: data.localization || null,
             source: 'live',
             isLive: true,
             prediction: data,
@@ -897,14 +903,21 @@ export default function BatchPage() {
 
                         <td className="px-4 py-3">
                           {item.status === 'done' && item.result ? (
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[10px] font-bold font-mono ${
-                              item.result.isForged
-                                ? 'bg-amber-100 text-amber-900 border border-amber-200'
-                                : 'bg-emerald-100 text-emerald-900 border border-emerald-200'
-                            }`}>
-                              {item.result.isForged ? <ShieldAlert className="w-3 h-3" /> : <ShieldCheck className="w-3 h-3" />}
-                              {item.result.verdict}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[10px] font-bold font-mono ${
+                                item.result.isForged
+                                  ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                  : 'bg-emerald-100 text-emerald-900 border border-emerald-200'
+                              }`}>
+                                {item.result.isForged ? <ShieldAlert className="w-3 h-3" /> : <ShieldCheck className="w-3 h-3" />}
+                                {item.result.verdict}
+                              </span>
+                              {item.result.isForged && item.result.suspicious_regions?.length > 0 && (
+                                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                  {item.result.suspicious_regions.length} {item.result.suspicious_regions.length === 1 ? 'zone' : 'zones'}
+                                </span>
+                              )}
+                            </div>
                           ) : item.status === 'scanning' ? (
                             <span className="text-[10px] text-[#47765B] flex items-center gap-1 font-mono">
                               <RefreshCw className="w-3 h-3 animate-spin" /> Scanning…
