@@ -242,6 +242,9 @@ export default function BatchPage() {
       prediction: item.result?.prediction || null,
       suspicious_regions: isForged ? (item.result?.suspicious_regions || []) : [],
       localization: item.result?.localization || null,
+      forgery_type: isForged ? (item.result?.forgery_type || null) : null,
+      forgery_type_confidence: isForged ? (item.result?.forgery_type_confidence ?? null) : null,
+      forgery_type_reason: isForged ? (item.result?.forgery_type_reason || null) : null,
       sha256: item.sha256 || 'N/A',
       latencyMs: item.latencyMs || 0
     };
@@ -257,6 +260,9 @@ export default function BatchPage() {
         probabilities: specimenPayload.probabilities,
         suspicious_regions: specimenPayload.suspicious_regions,
         localization: specimenPayload.localization,
+        forgery_type: specimenPayload.forgery_type,
+        forgery_type_confidence: specimenPayload.forgery_type_confidence,
+        forgery_type_reason: specimenPayload.forgery_type_reason,
       }));
     } catch {
       // safe fallback
@@ -348,6 +354,9 @@ export default function BatchPage() {
             image_score: data.image_score !== undefined ? data.image_score : (pForged / 100),
             suspicious_regions: isForged && Array.isArray(data.suspicious_regions) ? data.suspicious_regions : [],
             localization: data.localization || null,
+            forgery_type: isForged ? (data.forgery_type || null) : null,
+            forgery_type_confidence: isForged ? (data.forgery_type_confidence ?? null) : null,
+            forgery_type_reason: isForged ? (data.forgery_type_reason || null) : null,
             source: 'live',
             isLive: true,
             prediction: data,

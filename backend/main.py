@@ -74,7 +74,7 @@ async def run_predict(
         path = tmp.name
     
     try:
-        result = predict(path, debug=debug)
+        result = predict(path, debug=debug, original_filename=file.filename)
         return result
     except Exception as e:
         logger.error(f"Inference error on {file.filename}: {e}")

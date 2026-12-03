@@ -234,6 +234,15 @@ export default function AnalyzePage() {
           if (data.localization) {
             basePayload.localization = data.localization;
           }
+          if (isForged && data.forgery_type) {
+            basePayload.forgery_type = data.forgery_type;
+            basePayload.forgery_type_confidence = data.forgery_type_confidence;
+            basePayload.forgery_type_reason = data.forgery_type_reason;
+          } else {
+            basePayload.forgery_type = null;
+            basePayload.forgery_type_confidence = null;
+            basePayload.forgery_type_reason = null;
+          }
         }
       } catch {
         // Fallback to client simulation if FastAPI backend is not running
@@ -256,6 +265,9 @@ export default function AnalyzePage() {
         probabilities: basePayload.probabilities,
         suspicious_regions: basePayload.suspicious_regions,
         localization: basePayload.localization,
+        forgery_type: basePayload.forgery_type ?? null,
+        forgery_type_confidence: basePayload.forgery_type_confidence ?? null,
+        forgery_type_reason: basePayload.forgery_type_reason ?? null,
       }));
     } catch {
       // Ignore storage errors if quota is exceeded

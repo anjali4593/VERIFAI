@@ -16,11 +16,18 @@ import {
   FileText,
   FileCheck,
   Crosshair,
-  Maximize2
+  Maximize2,
+  Copy,
+  Scissors
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
-import { normalizeRegions, computeClientElaLocalization } from '../utils/elaLocalization';
+import {
+  normalizeRegions,
+  computeClientElaLocalization,
+  normalizeForgerySubtype,
+  estimateClientForgerySubtype,
+} from '../utils/elaLocalization';
 
 // ---------------------------------------------------------------------------
 // computeDynamicScore — deterministic per-image hash → realistic % scores.
@@ -160,6 +167,7 @@ export default function ResultsPage() {
   const [showRegions, setShowRegions] = useState(true);
   const [activeRegionId, setActiveRegionId] = useState(null);
   const [clientRegions, setClientRegions] = useState([]);
+  const [clientSubtype, setClientSubtype] = useState(null);
   const [renderedRect, setRenderedRect] = useState(null);
   const reportRefId = useMemo(() => Math.floor(Math.random() * 90000 + 10000), []);
 
@@ -186,6 +194,17 @@ export default function ResultsPage() {
     if (backendRegions.length > 0) return 'backend';
     return activeRegions[0]?.source === 'ela_spatial_sample' ? 'sample' : 'client';
   }, [isManipulated, activeRegions, backendRegions]);
+
+  // Forgery subtype estimation (Splicing vs. Copy-Move) — strictly ONLY when Forged
+  const backendSubtype = useMemo(
+    () => (isManipulated ? normalizeForgerySubtype(specimen) : null),
+    [isManipulated, specimen]
+  );
+
+  const activeForgerySubtype = useMemo(() => {
+    if (!isManipulated) return null;
+    return backendSubtype || clientSubtype || estimateClientForgerySubtype(imgRef.current, specimen);
+  }, [isManipulated, backendSubtype, clientSubtype, specimen]);
 
   // Compute exact rendered image rectangle inside the object-contain container
   const updateRenderedRect = useCallback(() => {
@@ -330,7 +349,10 @@ export default function ResultsPage() {
       const { regions } = await computeClientElaLocalization(imgEl, specimen);
       setClientRegions(regions);
     }
-  }, [backendRegions.length, specimen, updateRenderedRect]);
+    if (!backendSubtype) {
+      setClientSubtype(estimateClientForgerySubtype(imgEl, specimen));
+    }
+  }, [backendRegions.length, backendSubtype, specimen, updateRenderedRect]);
 
   const handleImgLoad = (e) => {
     setElaReady(false);
@@ -388,7 +410,7 @@ OVERALL DETERMINATION:
 Classification Verdict : ${isManipulated ? 'Likely Forged' : 'Likely Authentic'}
 Inference Mode         : ${isLive ? 'LIVE INFERENCE — FastAPI /predict (EfficientNet-B0 + ELA)' : 'OFFLINE SAMPLE SPECIMEN (Simulated)'}
 Primary Confidence     : ${activeConfidenceScore}%
-${isLive && liveProbabilities ? `Class Probabilities   : P(Forged) = ${liveProbabilities.forged}% | P(Authentic) = ${liveProbabilities.authentic}% (Sum = 100.0%)\n` : ''}Integrity Rating       : ${isManipulated ? 'SUSPECT (Compression & Pixel Inconsistencies Detected)' : 'PASS (Uniform Compression Baseline)'}
+${isManipulated && activeForgerySubtype ? `Estimated Forgery Type : ${activeForgerySubtype.type} (${activeForgerySubtype.type === 'Copy-Move' ? 'Same-Image Clone' : 'External Source'}) — ${activeForgerySubtype.confidencePct}% heuristic est.\nSubtype Rationale      : ${activeForgerySubtype.reason}\n` : ''}${isLive && liveProbabilities ? `Class Probabilities   : P(Forged) = ${liveProbabilities.forged}% | P(Authentic) = ${liveProbabilities.authentic}% (Sum = 100.0%)\n` : ''}Integrity Rating       : ${isManipulated ? 'SUSPECT (Compression & Pixel Inconsistencies Detected)' : 'PASS (Uniform Compression Baseline)'}
 
 FORENSIC ADVISORY — SOCIAL MEDIA RE-COMPRESSION:
 Note: Transmitting imagery across social media or messaging platforms (e.g. WhatsApp, Instagram, or Facebook)
@@ -539,6 +561,38 @@ Platform               : VERIFAI Forensic Engine v2.4 (EfficientNet-B0 + ELA)
                 <div className="mt-2 text-[11px] font-mono text-[#58615A] bg-[#F7F7F2] px-2.5 py-1 rounded inline-block border border-[#E5E7E3]">
                   CASIA v2 Evaluation: 91.6% accuracy, 89.9% F1-score. (Confidence score is probabilistic; not definitive proof)
                 </div>
+
+                {/* Forgery Subtype Classification (Splicing vs. Copy-Move) — ONLY when Forged */}
+                {isManipulated && activeForgerySubtype && (
+                  <div className="mt-3 p-3 rounded-xl bg-amber-50/70 border border-amber-200/90 max-w-2xl">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-amber-950">
+                        {activeForgerySubtype.type === 'Copy-Move' ? (
+                          <Copy className="w-3.5 h-3.5 text-amber-700" />
+                        ) : (
+                          <Scissors className="w-3.5 h-3.5 text-amber-700" />
+                        )}
+                        <span>
+                          FORGERY SUBTYPE: {activeForgerySubtype.type === 'Copy-Move'
+                            ? 'Copy-Move (Same-Image Clone)'
+                            : 'Splicing (External Source)'}
+                        </span>
+                      </span>
+                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-200/70 text-amber-950">
+                        {activeForgerySubtype.confidencePct}% Est.
+                      </span>
+                      <span className="text-[10px] font-mono text-amber-900/80 border border-amber-200 bg-white/80 px-1.5 py-0.5 rounded">
+                        Heuristic Estimate
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#58615A] leading-relaxed">
+                      {activeForgerySubtype.reason}{' '}
+                      <span className="text-amber-900 font-medium">
+                        (Forensic heuristic estimate; not definitive provenance proof.)
+                      </span>
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
